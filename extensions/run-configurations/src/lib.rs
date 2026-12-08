@@ -4,6 +4,9 @@ use zed_extension_api as zed;
 
 mod profiles;
 mod storage;
+mod exchange;
+#[path = "../../../common/exchange_ui.rs"]
+mod exchange_ui;
 mod ui;
 use profiles::{Profile, Reveal, Store};
 
@@ -11,13 +14,13 @@ const PANEL: &str = "run-configurations";
 
 fn update_status(store: &Store) -> api::Result<()> {
     let label = match store.active() {
-        Some(p) => format!("Run: #{} {}", p.id, ui::short(&p.label, 30)),
+        Some(p) => format!("Run: {}", ui::short(&p.label, 30)),
         None => "Run: Select profile".into(),
     };
     api::set_status_item(Some(&StatusItem {
         label,
-        icon: Some("play_filled".into()),
-        tooltip: Some("Select a client-global run profile (does not run it)".into()),
+        icon: Some("chevron_down".into()),
+        tooltip: Some("Run or select a client-global profile".into()),
         tone: Tone::Neutral,
     }))
 }
@@ -27,7 +30,7 @@ fn refresh_status() -> api::Result<()> {
         Ok(store) => update_status(&store),
         Err(_) => api::set_status_item(Some(&StatusItem {
             label: "Run: Storage error".into(),
-            icon: Some("play_filled".into()),
+            icon: Some("chevron_down".into()),
             tooltip: Some("Open Run Configurations to inspect the error".into()),
             tone: Tone::Error,
         })),
@@ -43,20 +46,47 @@ fn refresh() -> api::Result<()> {
 
 fn pick_profile() -> api::Result<()> {
     ui::ensure_no_draft()?;
-    let mut store = storage::load()?;
-    if store.profiles.is_empty() {
-        return Err("No profiles. Add one in the Run Configurations dock panel.".into());
+    let snapshot = storage::load()?;
+    let mut items = Vec::new();
+    if let Some(p) = snapshot.active() {
+        items.push(PickItem { id: "run".into(), label: format!("Run {}", p.label), detail: Some("Run active in current workspace".into()) });
     }
-    let items = store.profiles.iter().map(|p| PickItem {
-        id: p.id.to_string(),
+    items.extend(snapshot.profiles.iter().map(|p| PickItem {
+        id: format!("select-{}", p.id),
         label: format!("[{}] {}", p.category, p.label),
-        detail: Some(format!("#{} · {}{}", p.id, ui::short(&p.command, 100),
-            if store.active == Some(p.id) { " · Active" } else { "" })),
-    }).collect::<Vec<_>>();
-    if let Some(id) = api::quick_pick("Select run profile (client-global)", &items)? {
-        store.select(id.parse::<u64>().map_err(|_| "Invalid profile selection")?)?;
-        storage::save(&store)?;
-        refresh()?;
+        detail: Some(format!("{}{}", ui::short(&p.command, 100),
+            if snapshot.active == Some(p.id) { " · Active" } else { "" })),
+    }));
+    if snapshot.profiles.len() < profiles::MAX_PROFILES {
+        items.push(PickItem { id: "new".into(), label: "New configuration".into(), detail: Some("Open editor in Run Configurations dock".into()) });
+    }
+    items.push(PickItem { id: "manage".into(), label: "Manage configurations".into(), detail: Some("Use Run Configurations dock".into()) });
+    if let Some(id) = api::quick_pick("Run Configurations", &items)? {
+        ui::ensure_no_draft()?;
+        let mut store = storage::load()?;
+        match id.as_str() {
+            "run" => {
+                let p = snapshot.active().ok_or("No active profile")?;
+                if store.active() != Some(p) { return Err("Active profile changed. Open the picker again.".into()); }
+                spawn(p)?;
+            },
+            "new" => {
+                ui::begin_new()?;
+                ui::render()?;
+                let _ = api::show_notification(api::NotificationLevel::Info, "New profile ready in Run Configurations dock. Open the dock if hidden.");
+            },
+            "manage" => {
+                ui::render()?;
+                let _ = api::show_notification(api::NotificationLevel::Info, "Use the Run Configurations dock to manage profiles.");
+            },
+            _ => {
+                let id = id.strip_prefix("select-").ok_or("Unknown picker action")?.parse::<u64>().map_err(|_| "Invalid profile selection")?;
+                if store.get(id)? != snapshot.get(id)? { return Err("Profile changed. Open the picker again.".into()); }
+                store.select(id)?;
+                storage::save(&store)?;
+                refresh()?;
+            },
+        }
     }
     Ok(())
 }
@@ -65,7 +95,7 @@ fn spawn(profile: &Profile) -> api::Result<()> {
     profile.validate()?;
     // Profiles are explicitly client-global, never cached project settings.
     // The host chooses the active workspace at task scheduling time.
-    // No picker or prompt is awaited between the Run action and task scheduling.
+    // The explicit Run choice has already been made; no further prompt is awaited.
     api::spawn_task(&TaskSpec {
         label: profile.terminal_label(),
         command: profile.command.clone(),
@@ -97,9 +127,11 @@ impl zed::Extension for Runner {
     fn new() -> Self {
         api::register_panel(PANEL, "Run Configurations", Some("play_filled"), DockSide::Right)
             .expect("register runner panel");
-        api::register_command("pick-profile", "Select Profile", pick_profile).expect("register profile selector");
+        api::register_command("pick-profile", "Run or Select Profile", pick_profile).expect("register profile selector");
         api::register_command("run-active", "Run Active Profile", run_active).expect("register run command");
         api::register_command("edit-active", "Edit Active Profile", edit_active).expect("register edit command");
+        api::register_command("import-file", "Import from Active File", ui::import_file).expect("register import");
+        api::register_command("export", "Export Profiles", ui::begin_export).expect("register export");
         api::register_command("refresh", "Refresh", refresh).expect("register refresh command");
         api::on_surface_event(|event| match event {
             SurfaceEvent::ViewShown(id) if id == PANEL => refresh(),

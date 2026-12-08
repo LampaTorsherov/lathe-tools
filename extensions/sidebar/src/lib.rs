@@ -2,9 +2,13 @@ use lathe_extension_api as api;
 use api::{ButtonNode, DockSide, NodeKind, SurfaceEvent, TaskReveal, TaskSpec, TextStyle, Tone, ViewBuilder, ViewEvent};
 use zed_extension_api as zed;
 use std::cell::RefCell;
+use exchange_ui::{Action, Session};
 
 mod model;
 mod storage;
+mod exchange;
+#[path = "../../../common/exchange_ui.rs"]
+mod exchange_ui;
 use model::{ButtonStyle, ICONS, Reveal, Store, Task};
 
 const PANEL: &str = "sidebar";
@@ -12,7 +16,7 @@ const PANEL: &str = "sidebar";
 #[derive(Clone)]
 struct Draft { existing: Option<u64>, task: Task }
 #[derive(Default)]
-struct Ui { managing: bool, draft: Option<Draft>, error: Option<String> }
+struct Ui { managing: bool, draft: Option<Draft>, error: Option<String>, notice: Option<String>, exchange: Option<Session<exchange::Portable>> }
 thread_local! { static UI: RefCell<Ui> = RefCell::new(Ui::default()); }
 
 fn short(s: &str) -> String {
@@ -34,7 +38,9 @@ fn render() -> api::Result<()> {
                 return;
             }
         };
-        if let Some(draft) = &ui.draft { render_editor(&mut view, draft); }
+        if let Some(notice) = &ui.notice { view.toned_text(notice, TextStyle::Body, Tone::Success); }
+        if let Some(session) = &ui.exchange { session.render(&mut view); }
+        else if let Some(draft) = &ui.draft { render_editor(&mut view, draft); }
         else if ui.managing { render_manage(&mut view, store); }
         else { render_bar(&mut view, store); }
     });
@@ -63,6 +69,7 @@ fn render_manage(view: &mut ViewBuilder, store: &Store) {
         .select("style", ButtonStyle::OPTIONS, Some(store.button_style.key()))
         .text("Tasks are shared across this client's workspaces.", TextStyle::Muted)
         .divider();
+    view.button("export", "Export…", None).text("Import: open JSON and use Import from Active File in the command palette.", TextStyle::Muted);
     view.scrolling(|v| {
         for (index, task) in store.tasks.iter().enumerate() {
             v.text(&task.label, TextStyle::Heading).nested(true, |r| {
@@ -134,6 +141,7 @@ fn spawn(task: &Task) -> api::Result<()> {
 }
 fn clicked(id: &str) -> api::Result<()> {
     match id {
+        "export" => begin_export()?,
         "refresh" => {},
         "manage" => manage(true),
         "back" => manage(false),
@@ -187,7 +195,7 @@ fn selected(id: &str, value: &str) -> api::Result<()> {
     Ok(())
 }
 fn on_event(id: &str, event: &ViewEvent) -> api::Result<()> {
-    let result = match event { ViewEvent::Clicked => clicked(id), ViewEvent::Selected(value) => selected(id, value), _ => return Ok(()) };
+    let result = if id.starts_with("exchange-") { exchange_event(id, event) } else if UI.with(|ui| ui.borrow().exchange.is_some()) { Err("Finish or cancel the current exchange first".into()) } else { match event { ViewEvent::Clicked => clicked(id), ViewEvent::Selected(value) => selected(id, value), _ => return Ok(()) } };
     UI.with(|ui| ui.borrow_mut().error = result.err());
     render()
 }
@@ -195,6 +203,8 @@ struct Sidebar;
 impl zed::Extension for Sidebar {
     fn new() -> Self {
         api::register_panel(PANEL, "Sidebar", Some("bolt_outlined"), DockSide::Left).expect("register Sidebar panel");
+        api::register_command("import-file", "Import from Active File", import_file).expect("register import");
+        api::register_command("export", "Export Tasks", begin_export).expect("register export");
         api::register_command("refresh", "Refresh", render).expect("register Sidebar refresh");
         api::on_surface_event(|event| match event { SurfaceEvent::ViewShown(id) if id == PANEL => render(), _ => Ok(()) });
         api::on_view_event(|view, id, event| if view == PANEL { on_event(id, event) } else { Ok(()) });
@@ -202,3 +212,47 @@ impl zed::Extension for Sidebar {
     }
 }
 zed::register_extension!(Sidebar);
+
+fn ensure_no_draft() -> api::Result<()> {
+    if UI.with(|ui| { let ui = ui.borrow(); ui.draft.is_some() || ui.exchange.is_some() }) { Err("Finish or cancel the current editor or exchange first".into()) } else { Ok(()) }
+}
+
+pub fn import_file() -> api::Result<()> {
+    ensure_no_draft()?;
+    storage::load()?;
+    let buffer = api::active_buffer()?.ok_or("Open the exchange JSON in a text editor, then invoke Import from Active File")?;
+    let entries = exchange::parse(&buffer.text)?;
+    UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.error = None; ui.notice = None; ui.exchange = Some(Session::new(entries, true)); });
+    render()
+}
+
+pub fn begin_export() -> api::Result<()> {
+    ensure_no_draft()?;
+    let store = storage::load()?;
+    if store.tasks.is_empty() { return Err("Nothing to export".into()); }
+    let entries = store.tasks.iter().map(exchange::Portable::from).collect();
+    UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.error = None; ui.notice = None; ui.exchange = Some(Session::new(entries, false)); });
+    render()
+}
+
+fn exchange_event(id: &str, event: &ViewEvent) -> api::Result<()> {
+    let action = UI.with(|ui| ui.borrow_mut().exchange.as_mut().ok_or("No active exchange")?.event(id, event))?;
+    match action {
+        Action::Changed => {},
+        Action::Cancel => UI.with(|ui| ui.borrow_mut().exchange = None),
+        Action::Commit => {
+            let session = UI.with(|ui| ui.borrow().exchange.clone()).ok_or("No active exchange")?;
+            let entries = session.chosen();
+            let notice = if session.importing {
+                let (next, count) = exchange::merge(&storage::load()?, &entries)?;
+                if count > 0 { storage::save(&next)?; }
+                format!("Imported {count}; skipped {} identical. Nothing executed.", entries.len() - count)
+            } else {
+                let path = exchange::export(entries)?;
+                format!("Exported {path} in extensions/work/lathe-sidebar/")
+            };
+            UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.exchange = None; ui.notice = Some(notice); ui.managing = true; });
+        },
+    }
+    Ok(())
+}

@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "label": "Windows Test",
+      "category": "Test",
+      "command": "cmd.exe",
+      "args": [
+        "/C",
+        "echo Hello from Lathe!"
+      ],
+      "cwd": null,
+      "env": {},
+      "reveal": "always"
+    },
+    {
+      "label": "Environment Test",
+      "category": "Test",
+      "command": "cmd.exe",
+      "args": [
+        "/C",
+        "set LATHE_TEST"
+      ],
+      "cwd": null,
+      "env": {
+        "LATHE_TEST": "example value"
+      },
+      "reveal": "always"
+    }
+  ]
+}

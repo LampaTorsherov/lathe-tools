@@ -1,0 +1,59 @@
+# Explicit JSON exchange (0.5.0)
+
+Configuration belongs to the client, not the current project. Opening or editing project files never imports or runs tasks. There is no project filesystem access, helper, automatic synchronization, or editor fork. Both launchers use independent formats with the same schema number, and reject each other's files.
+
+## Run Configurations
+
+```json
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "label": "Windows Test",
+      "category": "Test",
+      "command": "cmd.exe",
+      "args": ["/C", "echo Hello from Lathe!"],
+      "cwd": null,
+      "env": {},
+      "reveal": "always"
+    }
+  ]
+}
+```
+
+## Sidebar
+
+```json
+{
+  "schema": 1,
+  "tasks": [
+    {
+      "label": "Windows Test",
+      "icon": "terminal",
+      "command": "cmd.exe",
+      "args": ["/C", "echo Hello from Lathe!"],
+      "cwd": null,
+      "env": {},
+      "reveal": "always"
+    }
+  ]
+}
+```
+
+`label`, `command`, and `category` (runner) or `icon` (Sidebar) are required. `args` defaults to `[]`, `cwd` to `null` (current workspace's first visible root), `env` to `{}`, `reveal` to `no_focus`; valid reveal modes are `always`, `no_focus`, `never`. Icons must be from Sidebar's existing icon picker. Args are exact strings, not parsed shell commands. Unknown fields and duplicate struct or env fields are rejected. Limit: 1–100 entries, 512 KiB input/output file, 8 KiB compact serialized entry. Explicit cwd still subject to host path validation; use null for portable SSH tasks.
+
+## Import
+
+Harmless Windows smoke-test fixtures are included in `examples/exchange/`.
+
+1. Open a JSON file in a single-file editor, inspect it, and invoke **Run Configurations: Import from Active File** or **Sidebar: Import from Active File**. Grant `buffer:read` if prompted. The command captures the active editor text (including unsaved edits); it is not a disk read. No file path is trusted as authority.
+2. Open the matching dock if hidden. Review each entry, including command, argv, cwd, env and reveal; all values are displayed as escaped text, non-ASCII code points shown as `\u{...}`. Select **Include this entry**, then Back to list. No entry is selected by default. Import acts on the reviewed snapshot, not future changes to the editor file.
+3. Click Import. New entries append in source order with fresh IDs; identical normalized entries (ignoring local ID) are skipped. Same name with different fields remains a separate entry. No overwrite, no change to runner active ID or Sidebar button style. Merge is staged in a cloned store and saved once only if all selected entries fit; Cancel does not mutate anything. Import never schedules a task.
+
+## Export
+
+Use Export in the manager panel or the Export Profiles / Export Tasks palette command. Select individual entries. Environment maps are empty by default, with explicit opt-in to include their plaintext values. Review arguments, executable, paths and labels for secrets too; no automatic secret detection. Export writes a new numbered `run-configurations-export-N.json` or `sidebar-export-N.json` in the corresponding extension work directory (normally `%LOCALAPPDATA%\Lathe\extensions\work\lathe-run-configurations\` or `lathe-sidebar\` on Windows). The panel reports the filename. Copy it manually to the desired repository. Existing exports are not overwritten. There is no native Save As API, no absolute project write, no automatic sync. If the editor is connected over SSH, the export is still on the client.
+
+## Trust boundary
+
+Review is not a sandbox or security classifier. Imported commands may invoke scripts whose content changes later; review those scripts and paths, environment, arguments, executable resolution and target workspace before running. Import never auto-arms a profile or executes any command. The Sidebar exposes imported entries as ordinary explicit task buttons after confirmation. Opening a repo with a malicious JSON file alone does not affect the launcher. Keep private stores and sensitive exports out of Git. The host chooses the active workspace at native task scheduling time; do not assume project isolation. See STATUS.md for pending runtime verification.

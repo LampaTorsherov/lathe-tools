@@ -26,3 +26,7 @@ Exactly three language-neutral extensions: TODO, Sidebar, Run Configurations. No
 
 ## 0.3 scope clarification
 Sidebar is now an independent custom task launcher, not a native tool-window bar. Three button styles are required; GUI CRUD, order and persistence are implemented in source. No native panel control. Client-global task storage is intentional; do not silently make project settings globally executable. TODO excludes unsaved buffers. Run Configurations' top toolbar is preferred but unavailable, use one bottom status item + native picker and a separate GUI panel, with native debugger kept separate. Read the source-level `docs/API_AUDIT.md` and latest `docs/API.md`; current requirements supersede older audit design recommendations. No fork or PR prerequisite. Record real verification before calling anything released.
+
+
+## 0.5 scope clarification
+User verified runner 0.4.0 on Windows and explicitly abandoned automatic project-scope storage. Keep private client-global stores, explicit reviewed portable JSON import/export for both launchers, no project writes/helper/auto-sync. New `buffer:read` solely for explicit import from the active editor. Runner Quick Pick has a distinct Run action, not implicit run on select. See docs/EXCHANGE.md and STATUS.md for current verification. Do not claim a hidden dock opens from extension code; the public API lacks that operation.

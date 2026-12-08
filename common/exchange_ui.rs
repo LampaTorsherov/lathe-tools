@@ -1,0 +1,208 @@
+//! Shared source only; each independent WASM owns its own session.
+use lathe_extension_api::{self as api, TextStyle, Tone, ViewBuilder, ViewEvent};
+use serde::{Deserializer, Serialize, de::{Error, MapAccess, Visitor}};
+use std::{collections::BTreeMap, fmt};
+use std::{cell::Cell, fs::OpenOptions, io::Write};
+
+pub const MAX_BYTES: usize = 512 * 1024;
+pub const MAX_ENTRY: usize = 8192;
+
+// Reject ambiguous environment maps instead of silently taking the last value.
+pub fn strict_env<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, String>, D::Error> {
+    struct Env;
+    impl<'de> Visitor<'de> for Env {
+        type Value = BTreeMap<String, String>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("an object of unique string keys and values") }
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut env = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, String>()? {
+                if env.insert(key, value).is_some() { return Err(M::Error::custom("Duplicate environment key")); }
+            }
+            Ok(env)
+        }
+    }
+    d.deserialize_map(Env)
+}
+
+pub trait Entry: Clone + Serialize {
+    fn label(&self) -> &str;
+    fn clear_env(&mut self);
+}
+
+thread_local! { static NEXT_SESSION: Cell<u64> = const { Cell::new(0) }; }
+
+#[derive(Clone)]
+pub struct Session<T> {
+    token: u64,
+    pub importing: bool,
+    entries: Vec<T>,
+    selected: Vec<bool>,
+    focus: Option<usize>,
+    include_env: bool,
+}
+
+pub enum Action { Changed, Cancel, Commit }
+
+// Escape non-ASCII and controls in the review, including bidi overrides and
+// invisible Unicode. Never interpret imported data as markdown or links.
+fn visible(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii() && (!c.is_control() || c == '\n') {
+        c.to_string()
+    } else { format!("\\u{{{:x}}}", c as u32) }).collect::<Vec<_>>().concat()
+}
+
+impl<T: Entry> Session<T> {
+    pub fn new(entries: Vec<T>, importing: bool) -> Self {
+        let token = NEXT_SESSION.with(|n| { let next = n.get() + 1; n.set(next); next });
+        let selected = vec![false; entries.len()];
+        Self { token, importing, entries, selected, focus: None, include_env: false }
+    }
+    fn id(&self, action: &str) -> String { format!("exchange-{}-{action}", self.token) }
+    fn entry(&self, index: usize) -> T {
+        let mut item = self.entries[index].clone();
+        if !self.importing && !self.include_env { item.clear_env(); }
+        item
+    }
+    pub fn chosen(&self) -> Vec<T> {
+        self.selected.iter().enumerate().filter(|(_, chosen)| **chosen)
+            .map(|(i, _)| self.entry(i)).collect()
+    }
+    pub fn render(&self, view: &mut ViewBuilder) {
+        let count = self.selected.iter().filter(|x| **x).count();
+        view.text(if self.importing { "Review import" } else { "Export configurations" }, TextStyle::Heading);
+        if self.importing {
+            view.toned_text("Review every command, arguments, cwd, environment and referenced scripts. Import never runs commands. Nothing is selected initially.", TextStyle::Body, Tone::Warning);
+        } else {
+            view.text("Choose entries. JSON is saved in this extension's private work folder. Check arguments and paths for secrets too.", TextStyle::Muted)
+                .checkbox(&self.id("env"), "Include environment values (may contain secrets)", self.include_env);
+            if self.include_env { view.toned_text("Environment values will be exported in plaintext. Check arguments and paths for secrets too.", TextStyle::Body, Tone::Warning); }
+        }
+        view.text(&format!("{count} of {} selected", self.entries.len()), TextStyle::Muted);
+        view.scrolling(|v| {
+            if let Some(i) = self.focus {
+                v.button(&self.id("back"), "Back to list", None);
+                let item = self.entry(i);
+                let value = serde_json::to_value(&item).expect("serializable entry");
+                let size = serde_json::to_vec(&item).expect("serializable entry").len();
+                if size > MAX_ENTRY {
+                    v.toned_text("Entry exceeds 8 KiB. Reduce it before exporting.", TextStyle::Body, Tone::Error);
+                } else {
+                    v.text("Full values (non-ASCII escaped as Unicode code points)", TextStyle::Muted);
+                    // Each field is compact JSON. Split long values without dropping characters.
+                    for (field, value) in value.as_object().expect("entry object") {
+                        v.text(field, TextStyle::Heading);
+                        let json = visible(&value.to_string());
+                        let chars: Vec<char> = json.chars().collect();
+                        for chunk in chars.chunks(120) {
+                            v.text(&chunk.iter().collect::<String>(), TextStyle::Code);
+                        }
+                    }
+                    v.checkbox(&self.id(&format!("choose-{i}")), "Include this entry", self.selected[i]);
+                }
+            } else {
+                for (i, item) in self.entries.iter().enumerate() {
+                    let label = visible(item.label());
+                    if !self.importing {
+                        v.checkbox(&self.id(&format!("choose-{i}")), &format!("{}. {label}", i+1), self.selected[i]);
+                    }
+                    v.button(&self.id(&format!("review-{i}")), &format!("{} {}. {label}", if self.selected[i] { "Selected:" } else { "Review:" }, i+1), None);
+                }
+            }
+        });
+        view.nested(true, |v| {
+            v.button(&self.id("cancel"), "Cancel", None);
+            if count > 0 && self.focus.is_none() {
+                v.button(&self.id("commit"), &format!("{} {count}", if self.importing { "Import" } else { "Export" }), None);
+            }
+        });
+    }
+    pub fn event(&mut self, id: &str, event: &ViewEvent) -> api::Result<Action> {
+        let prefix = self.id("");
+        let action = id.strip_prefix(prefix.as_str()).ok_or("Stale exchange action")?;
+        match (action, event) {
+            ("cancel", ViewEvent::Clicked) => return Ok(Action::Cancel),
+            ("commit", ViewEvent::Clicked) if self.focus.is_none() && self.selected.iter().any(|x| *x) => return Ok(Action::Commit),
+            ("back", ViewEvent::Clicked) => self.focus = None,
+            ("env", ViewEvent::Toggled(value)) if !self.importing => self.include_env = *value,
+            (action, ViewEvent::Clicked) if action.starts_with("review-") => {
+                let i = action[7..].parse::<usize>().map_err(|_| "Invalid entry")?;
+                if i >= self.entries.len() { return Err("Unknown entry".into()); }
+                self.focus = Some(i);
+            },
+            (action, ViewEvent::Toggled(value)) if action.starts_with("choose-") => {
+                let i = action[7..].parse::<usize>().map_err(|_| "Invalid entry")?;
+                if self.importing && self.focus != Some(i) { return Err("Review this entry first".into()); }
+                *self.selected.get_mut(i).ok_or("Unknown entry")? = *value;
+            },
+            _ => return Err("Invalid exchange action".into()),
+        }
+        Ok(Action::Changed)
+    }
+}
+
+// create_new avoids overwriting either private storage or an earlier export.
+pub fn write_export(stem: &str, json: &str) -> api::Result<String> {
+    for i in 1..=10000 {
+        let path = format!("{stem}-{i}.json");
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(json.as_bytes()).and_then(|_| file.flush()) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(format!("Export failed: {e}"));
+                }
+                return Ok(path);
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Export failed: {e}")),
+        }
+    }
+    Err("Too many exports in the work folder".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[derive(Clone, Serialize)]
+    struct Sample { label: String, env: BTreeMap<String, String> }
+    impl Entry for Sample {
+        fn label(&self) -> &str { &self.label }
+        fn clear_env(&mut self) { self.env.clear(); }
+    }
+    fn sample() -> Sample { Sample { label: "test".into(), env: BTreeMap::from([("X".into(), "secret".into())]) } }
+    #[test]
+    fn import_requires_review_and_explicit_commit() {
+        let mut s = Session::new(vec![sample()], true);
+        assert!(s.chosen().is_empty());
+        let choose = s.id("choose-0");
+        let review = s.id("review-0");
+        let back = s.id("back");
+        let commit = s.id("commit");
+        assert!(s.event(&choose, &ViewEvent::Toggled(true)).is_err());
+        assert!(s.event(&commit, &ViewEvent::Clicked).is_err());
+        s.event(&review, &ViewEvent::Clicked).unwrap();
+        s.event(&choose, &ViewEvent::Toggled(true)).unwrap();
+        assert!(s.event(&commit, &ViewEvent::Clicked).is_err());
+        s.event(&back, &ViewEvent::Clicked).unwrap();
+        assert!(matches!(s.event(&commit, &ViewEvent::Clicked), Ok(Action::Commit)));
+        assert_eq!(s.chosen()[0].env["X"], "secret");
+        let mut next = Session::new(vec![sample()], true);
+        assert!(next.event(&commit, &ViewEvent::Clicked).is_err());
+    }
+    #[test]
+    fn export_omits_environment_unless_opted_in() {
+        let mut s = Session::new(vec![sample()], false);
+        let choose = s.id("choose-0");
+        let env = s.id("env");
+        s.event(&choose, &ViewEvent::Toggled(true)).unwrap();
+        assert!(s.chosen()[0].env.is_empty());
+        s.event(&env, &ViewEvent::Toggled(true)).unwrap();
+        assert_eq!(s.chosen()[0].env["X"], "secret");
+        s.event(&env, &ViewEvent::Toggled(false)).unwrap();
+        assert!(s.chosen()[0].env.is_empty());
+    }
+    #[test]
+    fn invisible_characters_are_escaped() {
+        assert_eq!(visible("a\u{202e}b"), "a\\u{202e}b");
+    }
+}

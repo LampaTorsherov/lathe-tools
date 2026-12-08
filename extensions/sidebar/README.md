@@ -14,6 +14,10 @@ Arguments are a JSON array of strings, e.g. `["--flag", "argument with spaces"]`
 
 Tasks and appearance are client-global, stored as `sidebar.json` inside the extension's private WASI work directory (normally `extensions/work/lathe-sidebar/` in the Lathe data directory). This is intentional: quick actions are reusable across projects, not imported from project-supplied configuration. The workspace executing a button is selected by the native host at click time. Do not store passwords/tokens in the JSON file; env values are plaintext. Back up this file before uninstalling. A malformed file is reported rather than silently overwritten. No native task enumeration, named-task dispatch, native panel toggling, custom dock width, or arbitrary toolbar placement is available through the audited API.
 
+## Import / Export
+
+Open a portable JSON file in a single-file editor, grant `buffer:read`, and invoke **Sidebar: Import from Active File**. Open the Sidebar dock, review each desired entry, select it, go Back to list and click Import. Nothing executes. Use Export in Manage or **Sidebar: Export Tasks**; select entries, optionally include env (off by default), then Export. Copy the reported `sidebar-export-N.json` from `extensions/work/lathe-sidebar/` manually into your repository. Button style and internal IDs are never exported. See [exchange format and security](../../docs/EXCHANGE.md).
+
 ## Developer notes
 
 `model.rs` handles validation and ordering with pure unit tests; `storage.rs` performs private JSON persistence; `lib.rs` adapts the model to the pinned Lathe API. The GUI uses explicit prompts for text fields rather than assuming debounced input events have reached WASM before the Save click. The icon picker lists verified names from `crates/icons/src/icons.rs` in Lathe 1.28.0. Commands are scheduled by `spawn_task`, not executed via `std::process`.

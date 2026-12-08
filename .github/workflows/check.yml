@@ -26,7 +26,21 @@ jobs:
         shell: bash
         run: |
           args=()
-          if [[ -f Cargo.lock ]]; then args+=(--locked); fi
+          if [[ -f Cargo.lock ]]; then
+            # A local crate version bump invalidates its root lock entry. Let
+            # Cargo refresh that lock once, preserving existing resolutions
+            # where possible; ordinary runs with matching versions stay locked.
+            lock_matches=$(python3 - <<'PY'
+          import tomllib
+          with open('Cargo.toml', 'rb') as f:
+              package = tomllib.load(f)['package']
+          with open('Cargo.lock', 'rb') as f:
+              lock = tomllib.load(f)
+          print('yes' if any(p['name'] == package['name'] and p['version'] == package['version'] and 'source' not in p for p in lock['package']) else 'no')
+          PY
+            )
+            if [[ "$lock_matches" == yes ]]; then args+=(--locked); fi
+          fi
           cargo +stable test "${args[@]}"
       - name: Build WASM
         run: cargo +stable build --locked --release --target wasm32-wasip2

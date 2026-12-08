@@ -1,9 +1,16 @@
 # Changelog
 
-## 0.4.0 — source snapshot, not released
+## 0.5.0 — source snapshot, not released
+- Run Configurations: selector icon instead of play, no internal IDs in visible profile names, explicit Run active as first Quick Pick action, separate selection, new/manage entries and stale picker snapshot checks. New/manage prepare the dock UI; public API cannot open it programmatically.
+- Both Run Configurations and Sidebar now versioned 0.5.0: selective JSON import from the active editor, per-entry review and opt-in, additive merge with fresh local IDs and exact duplicate skipping; selective export to private work folder, env values excluded by default. Existing private storage formats unchanged. New `buffer:read` capability, no buffer writes, project writes or automatic execution. No new runtime dependencies; shared exchange UI source compiled independently into each crate.
+- CI handles old root package versions in existing lockfiles during version bumps, then builds locked. Added harmless Windows exchange fixtures.
+- Project scope deliberately abandoned in favor of auditable, explicit exchange. TODO unchanged at 0.2.0.
+- Prior 0.4.0 build/load/profile CRUD creation, status picker, panel Run and restart persistence confirmed by user on local Windows. No Rust toolchain in authoring container for 0.5.0; tests added but not executed, CI and smoke test required.
+
+## 0.4.0 — local Windows smoke passed (not published)
 - Run Configurations: persistent client-global profiles and active selection, native clickable status item and Quick Pick, panel editor, CRUD/clone, category filters and explicit native task launch.
 - Retired the project-settings prototype and its example; no implicit import or execution. Native debugging remains separate.
-- Added model tests, private JSON storage and a usage guide. Pinned APIs unchanged; new code not compiled or runtime-tested in the authoring environment.
+- Added model tests, private JSON storage and a usage guide. Pinned APIs unchanged; later user CI and local Windows smoke succeeded (see STATUS).
 - Prior commit `2ebe92f` CI verified successful, with install-ready artifact bundle and separate lockfiles. No new release published.
 
 ## 0.3.0 — source snapshot, not released

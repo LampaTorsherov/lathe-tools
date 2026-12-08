@@ -1,3 +1,4 @@
+use crate::{exchange, exchange_ui::{Action, Session}};
 use crate::{PANEL, pick_profile, profiles::{MAX_PROFILES, Profile, Reveal, Store}, refresh_status, spawn, storage};
 use lathe_extension_api::{self as api, ButtonNode, NodeKind, PickItem, TextStyle, Tone, ViewBuilder, ViewEvent};
 use std::cell::RefCell;
@@ -13,6 +14,8 @@ struct Ui {
     draft: Option<Draft>,
     filter: Option<String>,
     error: Option<String>,
+    notice: Option<String>,
+    exchange: Option<Session<exchange::Portable>>,
 }
 
 thread_local! {
@@ -48,7 +51,9 @@ pub fn render() -> api::Result<()> {
                 return;
             }
         };
-        if let Some(draft) = &ui.draft {
+        if let Some(notice) = &ui.notice { view.toned_text(notice, TextStyle::Body, Tone::Success); }
+        if let Some(session) = &ui.exchange { session.render(&mut view); }
+        else if let Some(draft) = &ui.draft {
             render_editor(&mut view, draft);
         } else {
             render_profiles(&mut view, store, ui.filter.as_deref());
@@ -59,7 +64,7 @@ pub fn render() -> api::Result<()> {
 
 fn render_profiles(view: &mut ViewBuilder, store: &Store, filter: Option<&str>) {
     if let Some(profile) = store.active() {
-        view.text(&format!("[{}] #{} {}", profile.category, profile.id, profile.label), TextStyle::Body);
+        view.text(&format!("[{}] {}", profile.category, profile.label), TextStyle::Body);
         view.nested(true, |r| {
             r.button(&format!("run-{}", profile.id), "Run", Some("play_filled"))
                 .button("pick", "Select", None)
@@ -67,16 +72,17 @@ fn render_profiles(view: &mut ViewBuilder, store: &Store, filter: Option<&str>) 
         });
     } else {
         view.text("No active profile", TextStyle::Muted);
-        button(view, "pick", "Select profile", None, store.profiles.is_empty());
+        button(view, "pick", "Select profile", None, false);
     }
     view.divider().nested(true, |r| {
         button(r, "add", "New", Some("plus"), store.profiles.len() >= MAX_PROFILES);
         r.button("filter", &format!("Category: {}", short(filter.unwrap_or("All"), 24)), None);
     });
+    view.button("export", "Export…", None).text("Import: open JSON and use Import from Active File in the command palette.", TextStyle::Muted);
     view.scrolling(|v| {
         for p in store.profiles.iter().filter(|p| filter.is_none_or(|f| f == p.category.as_str())) {
             let mut item = api::list_row(&format!("select-{}", p.id), &p.label,
-                Some(&format!("[{}] #{} · {}", p.category, p.id, short(&p.command, 100))));
+                Some(&format!("[{}] · {}", p.category, short(&p.command, 100))));
             item.selected = store.active == Some(p.id);
             v.push(NodeKind::ListItem(item));
             v.nested(true, |r| {
@@ -125,7 +131,7 @@ fn set_draft(value: Option<Draft>) {
 fn start_draft(profile: Profile, existing: Option<u64>) -> api::Result<()> {
     UI.with(|ui| {
         let mut ui = ui.borrow_mut();
-        if ui.draft.is_some() { return Err("Save or cancel the current draft first".into()); }
+        if ui.draft.is_some() || ui.exchange.is_some() { return Err("Finish or cancel the current editor or exchange first".into()); }
         ui.error = None;
         ui.draft = Some(Draft { existing, profile });
         Ok(())
@@ -133,11 +139,17 @@ fn start_draft(profile: Profile, existing: Option<u64>) -> api::Result<()> {
 }
 
 pub fn ensure_no_draft() -> api::Result<()> {
-    if UI.with(|ui| ui.borrow().draft.is_some()) {
-        Err("Save or cancel the current draft first".into())
+    if UI.with(|ui| { let ui = ui.borrow(); ui.draft.is_some() || ui.exchange.is_some() }) {
+        Err("Finish or cancel the current editor or exchange first".into())
     } else {
         Ok(())
     }
+}
+
+pub fn begin_new() -> api::Result<()> {
+    ensure_no_draft()?;
+    if storage::load()?.profiles.len() >= MAX_PROFILES { return Err("Profile limit reached".into()); }
+    start_draft(Profile::blank(), None)
 }
 
 pub fn begin_edit(profile: Profile) -> api::Result<()> {
@@ -188,6 +200,7 @@ fn choose_filter(store: &Store) -> api::Result<()> {
 
 fn clicked(id: &str) -> api::Result<()> {
     match id {
+        "export" => begin_export()?,
         "refresh" => {},
         "cancel" => set_draft(None),
         "save" => {
@@ -246,7 +259,7 @@ fn clicked(id: &str) -> api::Result<()> {
 }
 
 pub fn on_event(id: &str, event: &ViewEvent) -> api::Result<()> {
-    let result = match event {
+    let result = if id.starts_with("exchange-") { exchange_event(id, event) } else if UI.with(|ui| ui.borrow().exchange.is_some()) { Err("Finish or cancel the current exchange first".into()) } else { match event {
         ViewEvent::Clicked => clicked(id),
         ViewEvent::Selected(value) if id == "field-reveal" => (|| {
             let mut d = draft()?;
@@ -255,9 +268,49 @@ pub fn on_event(id: &str, event: &ViewEvent) -> api::Result<()> {
             Ok(())
         })(),
         _ => return Ok(()),
-    };
+    }};
     UI.with(|ui| ui.borrow_mut().error = result.err());
     let status = refresh_status();
     let panel = render();
     status.and(panel)
+}
+
+pub fn import_file() -> api::Result<()> {
+    ensure_no_draft()?;
+    storage::load()?;
+    let buffer = api::active_buffer()?.ok_or("Open the exchange JSON in a text editor, then invoke Import from Active File")?;
+    let entries = exchange::parse(&buffer.text)?;
+    UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.error = None; ui.notice = None; ui.exchange = Some(Session::new(entries, true)); });
+    render()
+}
+
+pub fn begin_export() -> api::Result<()> {
+    ensure_no_draft()?;
+    let store = storage::load()?;
+    if store.profiles.is_empty() { return Err("Nothing to export".into()); }
+    let entries = store.profiles.iter().map(exchange::Portable::from).collect();
+    UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.error = None; ui.notice = None; ui.exchange = Some(Session::new(entries, false)); });
+    render()
+}
+
+fn exchange_event(id: &str, event: &ViewEvent) -> api::Result<()> {
+    let action = UI.with(|ui| ui.borrow_mut().exchange.as_mut().ok_or("No active exchange")?.event(id, event))?;
+    match action {
+        Action::Changed => {},
+        Action::Cancel => UI.with(|ui| ui.borrow_mut().exchange = None),
+        Action::Commit => {
+            let session = UI.with(|ui| ui.borrow().exchange.clone()).ok_or("No active exchange")?;
+            let entries = session.chosen();
+            let notice = if session.importing {
+                let (next, count) = exchange::merge(&storage::load()?, &entries)?;
+                if count > 0 { storage::save(&next)?; }
+                format!("Imported {count}; skipped {} identical. Nothing executed.", entries.len() - count)
+            } else {
+                let path = exchange::export(entries)?;
+                format!("Exported {path} in extensions/work/lathe-run-configurations/")
+            };
+            UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.exchange = None; ui.notice = Some(notice); });
+        },
+    }
+    Ok(())
 }
