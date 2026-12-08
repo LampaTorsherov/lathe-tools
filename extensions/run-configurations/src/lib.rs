@@ -8,6 +8,7 @@ mod exchange;
 #[path = "../../../common/exchange_ui.rs"]
 mod exchange_ui;
 mod ui;
+mod probe;
 use profiles::{Profile, Reveal, Store};
 
 const PANEL: &str = "run-configurations";
@@ -88,6 +89,8 @@ fn pick_profile() -> api::Result<()> {
     if snapshot.profiles.len() < profiles::MAX_PROFILES {
         items.push(PickItem { id: "new".into(), label: "New configuration".into(), detail: Some("Open editor in Run Configurations dock".into()) });
     }
+    items.push(PickItem { id: "probe-panel".into(), label: "Probe: Show Panel".into(), detail: Some("Single-window Windows test".into()) });
+    items.push(PickItem { id: "probe-debug".into(), label: "Probe: Open Debug Picker".into(), detail: Some("Never confirms or starts a scenario".into()) });
     items.push(PickItem { id: "manage".into(), label: "Manage configurations".into(), detail: Some("Use Run Configurations dock".into()) });
     if let Some(id) = api::quick_pick("Run Configurations", &items)? {
         ui::ensure_no_draft()?;
@@ -103,6 +106,8 @@ fn pick_profile() -> api::Result<()> {
                 refresh()?;
                 let _ = api::show_notification(api::NotificationLevel::Info, "New profile ready in Run Configurations dock. Open the dock if hidden.");
             },
+            "probe-panel" => probe::show_panel()?,
+            "probe-debug" => probe::open_debug()?,
             "manage" => {
                 ui::render()?;
                 let _ = api::show_notification(api::NotificationLevel::Info, "Use the Run Configurations dock to manage profiles.");
@@ -163,8 +168,12 @@ impl zed::Extension for Runner {
         api::register_command("refresh", "Refresh", refresh).expect("register refresh command");
         api::register_command("cancel-pending", "Cancel Pending Operation", ui::cancel_pending).expect("register cancel command");
         api::register_command("open-last-export", "Open Last Export (Local Window)", ui::open_last_export).expect("register export opener");
+        api::register_command("probe-panel", "Probe: Show Panel", probe::show_panel).expect("register panel probe");
+        api::register_command("probe-debug", "Probe: Open Debug Picker", probe::open_debug).expect("register debug probe");
+        api::register_command("probe-state", "Probe: Panel State", probe::report).expect("register state probe");
         api::on_surface_event(|event| match event {
-            SurfaceEvent::ViewShown(id) if id == PANEL => refresh(),
+            SurfaceEvent::ViewShown(id) if id == PANEL => { probe::shown(); refresh() },
+            SurfaceEvent::ViewHidden(id) if id == PANEL => { probe::hidden(); Ok(()) },
             SurfaceEvent::StatusItemClicked => pick_profile(),
             _ => Ok(()),
         });

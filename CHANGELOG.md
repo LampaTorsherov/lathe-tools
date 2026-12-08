@@ -32,3 +32,8 @@
 
 ## 0.1.0
 Initial uncompiled two-extension prototype.
+
+## 0.5.2-probe.1 (experimental, Run Configurations only)
+
+- Temporary explicit Windows panel lifecycle and native debug picker diagnostics; no automatic debug launch, profile schema changes, or shipped helper.
+- Two narrowly declared PowerShell exec capabilities; no other extension changes. See `docs/HOST_PROBE.md`. Not compiled or runtime-tested by author.

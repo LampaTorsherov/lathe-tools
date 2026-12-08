@@ -1,8 +1,18 @@
 id = "lathe-run-configurations"
 name = "Run Configurations"
-version = "0.5.1"
+version = "0.5.2-probe.1"
 schema_version = 1
 authors = []
 description = "Persistent client-global run profiles with a native selector, editor and task launch."
 requires = ["lathe"]
 lathe_capabilities = ["buffer:read", "ui:views", "tasks:spawn", "ui:prompt", "ui:status"]
+
+[[capabilities]]
+kind = "process:exec"
+command = "powershell.exe"
+args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'\n$parent = [uint32](Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\").ParentProcessId\nif ($parent -eq 0) { throw 'Cannot identify the host process' }\nAdd-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class LatheProbe { [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid); }'\n$shell = New-Object -ComObject WScript.Shell\nStart-Sleep -Milliseconds 250\n[uint32]$owner = 0\n$window = [LatheProbe]::GetForegroundWindow()\n[void][LatheProbe]::GetWindowThreadProcessId($window, [ref]$owner)\nif ($window -eq [IntPtr]::Zero -or $owner -ne $parent) { throw 'Foreground window is not owned by the extension host; no keys sent' }\n$shell.SendKeys('^%+{F9}')\nWrite-Output 'Hotkey submitted; action not yet verified'\n"]
+
+[[capabilities]]
+kind = "process:exec"
+command = "powershell.exe"
+args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'\n$parent = [uint32](Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\").ParentProcessId\nif ($parent -eq 0) { throw 'Cannot identify the host process' }\nAdd-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class LatheProbe { [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid); }'\n$shell = New-Object -ComObject WScript.Shell\nStart-Sleep -Milliseconds 250\n[uint32]$owner = 0\n$window = [LatheProbe]::GetForegroundWindow()\n[void][LatheProbe]::GetWindowThreadProcessId($window, [ref]$owner)\nif ($window -eq [IntPtr]::Zero -or $owner -ne $parent) { throw 'Foreground window is not owned by the extension host; no keys sent' }\n$shell.SendKeys('^%+{F10}')\nWrite-Output 'Hotkey submitted; action not yet verified'\n"]
