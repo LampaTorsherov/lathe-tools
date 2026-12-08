@@ -31,3 +31,7 @@ Open a portable JSON file in a single-file editor, grant `buffer:read`, then run
 ### Recover a hidden dock / open an export (0.5.1)
 
 Use the native Toggle panel command to reopen a pending review or editor. The palette **Cancel Pending Operation** discards only unsaved changes without reopening the panel; Refresh keeps them. For Run Configurations, status clicks also open a recovery picker while pending. After exporting, the manager displays the complete client path and **Open exported JSON (local window)**. You may also invoke **Open Last Export (Local Window)** from the palette for the latest file of this IDE session. Use a local window, never an SSH window, for this action. The file remains saved even if the editor cannot open it.
+
+## Probe.3 diagnostic branch
+
+Use the bundled offline installer and instructions in [HOST_PROBE.md](../../docs/HOST_PROBE.md). The native bridge is optional for normal task functionality. Fixed Windows input and debug C publishing are explicit probe commands only. No automatic addressed debug yet. 0.5.1 recovery tests passed; probe.3 remains uncompiled/unverified.

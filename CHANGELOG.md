@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.2-probe.3 — experimental source
+- Replace PowerShell hot path with bundled one-shot Rust bridge, Windows guarded SendInput, LC acknowledgement, native startup/guard timings and bounded read-only UIA diagnostics. Fixed additive debug C publication with backup and explicit confirmation; no addressed launch. Six-platform build matrix; Linux/macOS ping/capability stubs only. Offline installer generates exact absolute process permissions. Probe.2 failure/latency recorded in STATUS; compilation and runtime not yet verified.
+
 ## 0.5.1 — source snapshot, not released
 - Runner status item reports a pending edit/import/export and always opens a recovery Quick Pick in that state; Resume redraws the view and gives the native toggle command, Cancel discards only the unsaved operation. Both launchers provide a palette Cancel Pending Operation independent of dock visibility. No implicit cancellation on hiding a dock. Refresh remains non-destructive.
 - Both launchers show the absolute client export path (host PWD) and provide Open exported JSON / Open Last Export (Local Window) for the latest export of the current IDE session. Explicit local-window action only; the host cannot distinguish SSH from local or target another window. No new grants, file dialog, project writes or automatic launch.

@@ -34,3 +34,6 @@ User verified runner 0.4.0 on Windows and explicitly abandoned automatic project
 
 ## 0.5.1 recovery clarification
 0.5.0 user build/load and runner Quick Pick passed; hidden dock during import trapped pending state. Always allow explicit recovery independent of dock visibility. Preserve draft on hide; no implicit commit/cancel. Export opening uses actual client PWD plus generated name, explicit local-window action only. Keep native Toggle for dock visibility; never promise a programmatic reveal. See current STATUS and SMOKE_TEST.
+
+## Host bridge clarification (probe.3)
+User explicitly authorizes bundled Rust native sidecars for host integration after PowerShell latency and UIA experiments. Supersedes no-shipped-binary rule for this narrow optional client-local component. No separate install, daemon, fork, generic exec, arbitrary file writes or automatic actions. Unsafe FFI only in isolated native OS backend, not WASM. Native config publishing is explicit and must preserve user data; probe.3 only appends fixed test C with backup to the existing default global debug.json. Source implementation is not proof of platform/runtime success. See updated REQUIREMENTS, HOST_PROBE and STATUS.
