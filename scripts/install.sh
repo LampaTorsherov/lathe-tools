@@ -27,7 +27,7 @@ for arch in x86_64 aarch64; do
   [ -f "$stage/$rel" ]
   chmod +x "$stage/$rel"
   exe=$(printf '%s' "$dest/$rel" | sed 's/\\/\\\\/g; s/"/\\"/g')
-  for op in ping capabilities guard panel debug-picker publish; do
+  for op in ping capabilities guard panel debug-picker publish cleanup-list cleanup; do
     printf '\n[[capabilities]]\nkind = "process:exec"\ncommand = "%s"\nargs = ["%s"]\n' "$exe" "$op" >> "$stage/extension.toml"
     if [ "$first" -eq 0 ]; then printf ',\n' >> "$stage/host-bridge-grants.json"; fi
     first=0

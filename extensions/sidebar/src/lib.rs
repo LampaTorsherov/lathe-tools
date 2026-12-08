@@ -1,7 +1,7 @@
 use lathe_extension_api as api;
 use api::{ButtonNode, DockSide, NodeKind, SurfaceEvent, TaskReveal, TaskSpec, TextStyle, Tone, ViewBuilder, ViewEvent};
 use zed_extension_api as zed;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use exchange_ui::{Action, Pending, Session};
 
 mod model;
@@ -14,10 +14,16 @@ use model::{ButtonStyle, ICONS, Reveal, Store, Task};
 const PANEL: &str = "sidebar";
 
 #[derive(Clone)]
-struct Draft { existing: Option<u64>, task: Task }
+struct Draft { original: Option<Task>, task: Task, token: u64, review: bool, env_key: String }
+impl Draft {
+    fn new(task: Task, original: Option<Task>) -> Self { Self { original, task, token: next_token(), review: false, env_key: String::new() } }
+    fn id(&self, field: &str) -> String { format!("draft-{}-{field}",self.token) }
+    fn renew(&mut self) { self.token=next_token(); }
+}
+fn next_token()->u64 { TOKEN.with(|t| { let n=t.get().wrapping_add(1);t.set(n);n }) }
 #[derive(Default)]
-struct Ui { managing: bool, draft: Option<Draft>, error: Option<String>, notice: Option<String>, exchange: Option<Session<exchange::Portable>>, last_export: Option<String> }
-thread_local! { static UI: RefCell<Ui> = RefCell::new(Ui::default()); }
+struct Ui { managing: bool, draft: Option<Draft>, exchange: Option<Session<exchange::Portable>>, last_export: Option<String> }
+thread_local! { static TOKEN: Cell<u64> = const { Cell::new(0) }; static UI: RefCell<Ui> = RefCell::new(Ui::default()); }
 
 fn short(s: &str) -> String {
     if s.chars().count() <= 150 { s.into() } else { format!("{}…", s.chars().take(150).collect::<String>()) }
@@ -30,12 +36,10 @@ fn render() -> api::Result<()> {
     let mut view = ViewBuilder::column();
     UI.with(|ui| {
         let ui = ui.borrow();
-        if let Some(e) = &ui.error { view.toned_text(&short(e), TextStyle::Body, Tone::Error); }
         if let Some(session) = &ui.exchange { session.render(&mut view); return; }
         if let Some(draft) = &ui.draft { render_editor(&mut view, draft); return; }
-        if let Some(notice) = &ui.notice { view.toned_text(notice, TextStyle::Body, Tone::Success); }
         if ui.managing {
-            if let Some(filename) = &ui.last_export { exchange_ui::render_last_export(&mut view, filename); }
+            if let Some(filename) = &ui.last_export { let _ = filename; view.button("open-last-export", "Open last export (local window)", Some("file")); }
         }
         let store = match &store {
             Ok(s) => s,
@@ -86,54 +90,76 @@ fn render_manage(view: &mut ViewBuilder, store: &Store) {
         }
     }).divider().text(&format!("{} task(s)",store.tasks.len()),TextStyle::Muted);
 }
-fn field(view: &mut ViewBuilder, id: &str, title: &str, value: &str) {
-    view.text(title, TextStyle::Heading).button(id, &short(value), None);
+fn field(v: &mut ViewBuilder, d:&Draft, id: &str, title: &str, value: &str, placeholder:&str) {
+    v.text(title,TextStyle::Muted).text_input(&d.id(id),value,Some(placeholder));
 }
-fn render_editor(view: &mut ViewBuilder, draft: &Draft) {
-    let t = &draft.task;
-    view.text(if draft.existing.is_some() { "Edit task" } else { "New task" }, TextStyle::Heading)
-        .text("Click a field to edit it. Save applies the changes.", TextStyle::Muted);
-    view.scrolling(|v| {
-        field(v, "field-label", "Name", if t.label.is_empty() { "Set name…" } else { &t.label });
-        field(v, "field-command", "Executable", if t.command.is_empty() { "Set executable…" } else { &t.command });
-        v.nested(true, |r| {r.text("Arguments",TextStyle::Muted).spacer();button(r,"add-arg","",Some("plus"),"Add argument",false);});
-        for (i,arg) in t.args.iter().enumerate(){v.nested(true,|r| {r.button(&format!("arg-{i}"),&if arg.is_empty(){"(empty argument)".into()}else{short(arg)},None).spacer();button(r,&format!("remove-arg-{i}"),"",Some("trash"),"Remove argument",false);});}
-        field(v, "field-cwd", "Working directory", t.cwd.as_deref().unwrap_or("Current workspace (first root)"));
-        v.nested(true, |r| {r.text("Environment",TextStyle::Muted).spacer();button(r,"add-env","",Some("plus"),"Add environment variable",false);});
-        for (i,(key,val)) in t.env.iter().enumerate(){v.text(key,TextStyle::Muted).nested(true,|r| {r.button(&format!("env-{i}"),&if val.is_empty(){"(empty value)".into()}else{short(val)},None).spacer();button(r,&format!("remove-env-{i}"),"",Some("trash"),"Remove variable",false);});}
-        v.text("Icon", TextStyle::Heading).select("field-icon", ICONS, Some(&t.icon))
-            .text("Terminal", TextStyle::Heading).select("field-reveal", Reveal::OPTIONS, Some(t.reveal.key()));
-        v.text("Environment values are stored as plaintext. Leave cwd empty for Windows → Linux SSH.", TextStyle::Muted);
+fn render_editor(v:&mut ViewBuilder,d:&Draft){
+    let t=&d.task;
+    v.text(if d.original.is_some(){"Edit task"}else{"New task"},TextStyle::Heading);
+    if d.review {
+        v.text("Review exact values before saving.",TextStyle::Muted);
+        v.scrolling(|v| exchange_ui::render_values(v,&serde_json::to_value(exchange::Portable::from(t)).unwrap_or_default()));
+        v.nested(true,|r| {r.button(&d.id("back"),"Back",None);r.button(&d.id("commit"),"Save",Some("check"));});
+        return;
+    }
+    v.scrolling(|v| {
+        field(v,d,"label","Name",&t.label,"Task name");
+        field(v,d,"command","Executable",&t.command,"Executable, not a command line");
+        v.text("Arguments",TextStyle::Heading);
+        for (i,arg) in t.args.iter().enumerate(){
+            v.nested(true,|r| {r.text(&format!("Argument {}",i+1),TextStyle::Muted);r.spacer();r.button(&d.id(&format!("remove-arg-{i}")),"Remove",None);});
+            v.text_input(&d.id(&format!("arg-{i}")),arg,Some("Argument (empty allowed)"));
+        }
+        button(v,&d.id("add-arg"),"Add argument",Some("plus"),"Add argv element",t.args.len()>=128);
+        v.divider();field(v,d,"cwd","Working directory",t.cwd.as_deref().unwrap_or(""),"Current workspace (empty)");
+        v.text("Environment",TextStyle::Heading);
+        for (i,(key,val)) in t.env.iter().enumerate(){
+            v.nested(true,|r| {r.text(key,TextStyle::Muted);r.spacer();r.button(&d.id(&format!("remove-env-{i}")),"Remove",None);});
+            v.text_input(&d.id(&format!("env-{i}")),val,Some("Value"));
+        }
+        v.text_input(&d.id("env-key"),&d.env_key,Some("New variable name"));
+        button(v,&d.id("add-env"),"Add variable",Some("plus"),"Add environment variable",t.env.len()>=128);
+        v.divider().text("Icon",TextStyle::Muted).select(&d.id("icon"),ICONS,Some(&t.icon));
+        v.text("Terminal",TextStyle::Muted).select(&d.id("reveal"),Reveal::OPTIONS,Some(t.reveal.key()));
+        v.text("Enter applies a field. Environment values are stored as plaintext.",TextStyle::Muted);
     });
-    view.nested(true, |r| { r.button("cancel", "Cancel", None).button("save", "Save", Some("check")); });
+    v.nested(true,|r| {r.button(&d.id("cancel"),"Cancel",None);r.button(&d.id("review"),"Review & Save",Some("check"));});
 }
 fn draft() -> api::Result<Draft> { UI.with(|ui| ui.borrow().draft.clone().ok_or_else(|| "No active task editor".into())) }
 fn set_draft(value: Option<Draft>) { UI.with(|ui| ui.borrow_mut().draft = value); }
 fn manage(value: bool) { UI.with(|ui| ui.borrow_mut().managing = value); }
-fn prompt(label: &str) -> api::Result<Option<String>> { api::prompt_input(label, None) }
-fn edit_field(id: &str) -> api::Result<()> {
-    let mut d = draft()?;
-    // One native prompt per field, avoiding the host text-input debounce race.
-    // Dismissal leaves the previous value intact. Prompts cannot be prefilled.
-    let label = match id {
-        "field-label" => "New task name",
-        "field-command" => "Executable (not a shell command line)",
-        "field-args" => "Arguments as JSON array, e.g. [\"--flag\",\"a b\"]",
-        "field-cwd" => "Absolute working directory, empty to use first root",
-        "field-env" => "Environment as JSON object, e.g. {\"MODE\":\"dev\"}",
-        _ => return Ok(()),
-    };
-    let Some(value) = prompt(label)? else { return Ok(()); };
-    match id {
-        "field-label" => d.task.label = value,
-        "field-command" => d.task.command = value,
-        "field-args" => d.task.args = serde_json::from_str(&value).map_err(|e| format!("Expected JSON array of strings: {e}"))?,
-        "field-cwd" => d.task.cwd = if value.trim().is_empty() { None } else { Some(value) },
-        "field-env" => d.task.env = serde_json::from_str(&value).map_err(|e| format!("Expected JSON object with string values: {e}"))?,
-        _ => {},
+fn notice(message:&str) { let _=api::show_notification(api::NotificationLevel::Info,message); }
+fn index(key:&str)->api::Result<(&str,usize)>{let(k,i)=key.rsplit_once('-').ok_or("Invalid field")?;Ok((k,i.parse().map_err(|_|"Invalid row index")?))}
+fn draft_event(id:&str,event:&ViewEvent)->api::Result<bool>{
+    let mut d=match draft(){Ok(d)=>d,Err(_)=>return Ok(false)};
+    let prefix=d.id("");let Some(key)=id.strip_prefix(prefix.as_str()) else{return Ok(false);};
+    if d.review {
+        match (key,event){
+            ("back",ViewEvent::Clicked)=>{d.review=false;d.renew();set_draft(Some(d));},
+            ("commit",ViewEvent::Clicked)=>{let mut s=storage::load()?;let existing=if let Some(original)=&d.original{if s.get(original.id)?!=original{return Err("Task changed; reopen editor".into());}Some(original.id)}else{None};s.save_task(d.task,existing)?;storage::save(&s)?;set_draft(None);notice("Task saved.");},
+            _=>return Ok(false),
+        }return Ok(true);
     }
-    set_draft(Some(d));
-    Ok(())
+    let t=&mut d.task;
+    if let ViewEvent::InputChanged(value)|ViewEvent::Submitted(value)=event {
+        if value.chars().count()>2000||value.contains('\0'){return Err("Field too long or contains NUL".into());}
+        match key {
+            "label"=>t.label=value.clone(),"command"=>t.command=value.clone(),"cwd"=>t.cwd=if value.trim().is_empty(){None}else{Some(value.clone())},"env-key"=>d.env_key=value.clone(),
+            _=>{let(k,i)=index(key)?;match k{"arg"=>*t.args.get_mut(i).ok_or("Stale argument")?=value.clone(),"env"=>*t.env.values_mut().nth(i).ok_or("Stale environment row")?=value.clone(),_=>return Ok(false)}}
+        }
+        set_draft(Some(d));return Ok(false);
+    }
+    match (key,event) {
+        ("cancel",ViewEvent::Clicked)=>{set_draft(None);return Ok(true);},
+        ("review",ViewEvent::Clicked)=>{t.validate()?;if serde_json::to_vec(t).map_err(|e|e.to_string())?.len()>exchange_ui::MAX_ENTRY{return Err("Task exceeds 8 KiB".into());}d.review=true;},
+        ("icon",ViewEvent::Selected(v))=>{if !ICONS.iter().any(|(k,_)|*k==v.as_str()){return Err("Unknown icon".into());}t.icon=v.clone();},
+        ("reveal",ViewEvent::Selected(v))=>t.reveal=Reveal::parse(v)?,
+        ("add-arg",ViewEvent::Clicked)=>{if t.args.len()>=128{return Err("Too many arguments".into());}t.args.push(String::new());},
+        ("add-env",ViewEvent::Clicked)=>{let k=d.env_key.trim();if t.env.len()>=128||k.is_empty()||k.contains('=')||k.contains('\0')||t.env.contains_key(k){return Err("Invalid or duplicate environment name, or limit reached".into());}t.env.insert(k.into(),String::new());d.env_key.clear();},
+        (key,ViewEvent::Clicked) if key.starts_with("remove-")=>{let(k,i)=index(&key[7..])?;match k{"arg"=>{if i>=t.args.len(){return Err("Stale argument".into());}t.args.remove(i);},"env"=>{let k=t.env.keys().nth(i).ok_or("Stale environment row")?.clone();t.env.remove(&k);},_=>return Ok(false)}},
+        _=>return Ok(false),
+    }
+    d.renew();set_draft(Some(d));Ok(true)
 }
 fn spawn(task: &Task) -> api::Result<()> {
     task.validate()?;
@@ -146,20 +172,6 @@ fn spawn(task: &Task) -> api::Result<()> {
     })
 }
 fn clicked(id: &str) -> api::Result<()> {
-    if matches!(id,"add-arg"|"add-env") || ["arg-","env-","remove-arg-","remove-env-"].iter().any(|prefix|id.starts_with(*prefix)) {
-        let mut d=draft()?;
-        match id {
-            "add-arg"=>{if let Some(value)=prompt("Argument (one argv element)")?{d.task.args.push(value);}},
-            "add-env"=>{if let Some(key)=prompt("Environment variable name")?{if key.is_empty()||key.contains('=')||key.contains('\0')||d.task.env.contains_key(&key){return Err("Invalid or duplicate variable".into());}if let Some(value)=prompt("Environment value")?{d.task.env.insert(key,value);}}},
-            _=>{let (kind,index)=id.rsplit_once('-').ok_or("Invalid row")?;let i:usize=index.parse().map_err(|_|"Invalid row index")?;match kind {
-                "arg"=>{let value=d.task.args.get_mut(i).ok_or("Stale argument")?;if let Some(s)=api::prompt_input("Argument",Some(value))?{*value=s;}},
-                "remove-arg"=>{if i>=d.task.args.len(){return Err("Stale argument".into());}d.task.args.remove(i);},
-                "env"=>{let value=d.task.env.values_mut().nth(i).ok_or("Stale variable")?;if let Some(s)=api::prompt_input("Environment value",Some(value))?{*value=s;}},
-                "remove-env"=>{let key=d.task.env.keys().nth(i).ok_or("Stale variable")?.clone();d.task.env.remove(&key);},
-                _=>return Err("Unknown editor action".into()),
-            }}
-        }set_draft(Some(d));return Ok(());
-    }
     match id {
         "export" => begin_export()?,
         "open-last-export" => open_last_export()?,
@@ -169,28 +181,19 @@ fn clicked(id: &str) -> api::Result<()> {
         "add" => {
             let s = storage::load()?;
             if s.tasks.len() >= model::MAX_TASKS { return Err("Task limit reached".into()); }
-            set_draft(Some(Draft { existing: None, task: Task::blank(s.next_id) }));
+            set_draft(Some(Draft::new(Task::blank(s.next_id),None)));
         },
-        "cancel" => set_draft(None),
-        "save" => {
-            let d = draft()?;
-            let mut s = storage::load()?;
-            s.save_task(d.task, d.existing)?;
-            storage::save(&s)?;
-            set_draft(None);
-        },
-        field if field.starts_with("field-") => edit_field(field)?,
         _ => {
             let Some((action, id)) = id.split_once('-') else { return Ok(()); };
             let Ok(id) = id.parse::<u64>() else { return Ok(()); };
             let mut s = storage::load()?;
             match action {
                 "run" => spawn(s.get(id)?)?,
-                "edit" => set_draft(Some(Draft { existing: Some(id), task: s.get(id)?.clone() })),
+                "edit" => set_draft(Some(Draft::new(s.get(id)?.clone(),Some(s.get(id)?.clone())))),
                 "copy" => {
                     let mut task = s.get(id)?.clone();
                     task.label = format!("{} copy", task.label.chars().take(75).collect::<String>());
-                    set_draft(Some(Draft { existing: None, task }));
+                    set_draft(Some(Draft::new(task,None)));
                 },
                 "up" | "down" => { s.move_task(id, action == "up")?; storage::save(&s)?; },
                 "delete" => {
@@ -206,19 +209,13 @@ fn clicked(id: &str) -> api::Result<()> {
 fn selected(id: &str, value: &str) -> api::Result<()> {
     match id {
         "style" => { let mut s = storage::load()?; s.button_style = ButtonStyle::parse(value)?; storage::save(&s)?; },
-        "field-icon" => {
-            if !ICONS.iter().any(|(name, _)| *name == value) { return Err("Unknown icon".into()); }
-            let mut d = draft()?; d.task.icon = value.into(); set_draft(Some(d));
-        },
-        "field-reveal" => { let mut d = draft()?; d.task.reveal = Reveal::parse(value)?; set_draft(Some(d)); },
         _ => {},
     }
     Ok(())
 }
 fn on_event(id: &str, event: &ViewEvent) -> api::Result<()> {
-    let result = if id.starts_with("exchange-") { exchange_event(id, event) } else if UI.with(|ui| ui.borrow().exchange.is_some()) { Err("Finish or cancel the current exchange first".into()) } else { match event { ViewEvent::Clicked => clicked(id), ViewEvent::Selected(value) => selected(id, value), ViewEvent::MenuChosen(action) if id.starts_with("edit-") && matches!(action.as_str(),"run"|"edit"|"copy"|"up"|"down"|"delete") => clicked(&format!("{}-{}",action,&id[5..])), _ => return Ok(()) } };
-    UI.with(|ui| ui.borrow_mut().error = result.err());
-    render()
+    let result=if id.starts_with("exchange-"){exchange_event(id,event).map(|_|true)}else if id.starts_with("draft-"){draft_event(id,event)}else if UI.with(|ui| {let ui=ui.borrow();ui.exchange.is_some()||ui.draft.is_some()}) {Ok(false)}else{match event {ViewEvent::Clicked=>clicked(id).map(|_|true),ViewEvent::Selected(value)=>selected(id,value).map(|_|true),ViewEvent::MenuChosen(action) if id.starts_with("edit-")&&matches!(action.as_str(),"run"|"edit"|"copy"|"up"|"down"|"delete")=>clicked(&format!("{}-{}",action,&id[5..])).map(|_|true),_=>Ok(false)}};
+    match result {Ok(true)=>render(),Ok(false)=>Ok(()),Err(e)=>api::show_notification(api::NotificationLevel::Error,&e)}
 }
 struct Sidebar;
 impl zed::Extension for Sidebar {
@@ -249,15 +246,11 @@ fn ensure_no_draft() -> api::Result<()> {
 fn discard_pending(ui: &mut Ui) -> bool {
     let had_draft = ui.draft.take().is_some();
     let had_exchange = ui.exchange.take().is_some();
-    ui.error = None;
     had_draft || had_exchange
 }
 
 fn cancel_pending() -> api::Result<()> {
-    UI.with(|ui| {
-        let mut ui = ui.borrow_mut();
-        if discard_pending(&mut ui) { ui.notice = Some("Pending operation cancelled; no changes saved.".into()); }
-    });
+    if UI.with(|ui|discard_pending(&mut ui.borrow_mut())) { notice("Pending operation cancelled; no changes saved."); }
     render()
 }
 
@@ -271,7 +264,7 @@ pub fn import_file() -> api::Result<()> {
     storage::load()?;
     let buffer = api::active_buffer()?.ok_or("Open the exchange JSON in a text editor, then invoke Import from Active File")?;
     let entries = exchange::parse(&buffer.text)?;
-    UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.error = None; ui.notice = None; ui.exchange = Some(Session::new(entries, true)); });
+    UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.exchange = Some(Session::new(entries, true)); });
     render()
 }
 
@@ -280,7 +273,7 @@ pub fn begin_export() -> api::Result<()> {
     let store = storage::load()?;
     if store.tasks.is_empty() { return Err("Nothing to export".into()); }
     let entries = store.tasks.iter().map(exchange::Portable::from).collect();
-    UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.error = None; ui.notice = None; ui.exchange = Some(Session::new(entries, false)); });
+    UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.exchange = Some(Session::new(entries, false)); });
     render()
 }
 
@@ -292,16 +285,17 @@ fn exchange_event(id: &str, event: &ViewEvent) -> api::Result<()> {
         Action::Commit => {
             let session = UI.with(|ui| ui.borrow().exchange.clone()).ok_or("No active exchange")?;
             let entries = session.chosen();
-            let notice = if session.importing {
+            let message = if session.importing {
                 let (next, count) = exchange::merge(&storage::load()?, &entries)?;
                 if count > 0 { storage::save(&next)?; }
                 format!("Imported {count}; skipped {} identical. Nothing executed.", entries.len() - count)
             } else {
                 let path = exchange::export(entries)?;
                 UI.with(|ui| ui.borrow_mut().last_export = Some(path.clone()));
-                format!("Exported {path}")
+                format!("Exported {}",exchange_ui::export_path(&path).unwrap_or(path))
             };
-            UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.exchange = None; ui.notice = Some(notice); ui.managing = true; });
+            UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.exchange = None; ui.managing = true; });
+            notice(&message);
         },
     }
     Ok(())
@@ -314,7 +308,7 @@ mod recovery_tests {
     fn cancel_drops_editor_and_keeps_other_ui_state() {
         let mut ui = Ui::default();
         ui.managing = true;
-        ui.draft = Some(Draft { existing: None, task: Task::blank(1) });
+        ui.draft = Some(Draft::new(Task::blank(1),None));
         ui.last_export = Some("sidebar-export-1.json".into());
         assert!(discard_pending(&mut ui));
         assert!(ui.draft.is_none() && ui.exchange.is_none() && ui.managing);

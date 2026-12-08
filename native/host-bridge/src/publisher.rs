@@ -7,7 +7,7 @@ const MAX_BYTES: usize = 2 * 1024 * 1024;
 
 // Mask comments and trailing commas with spaces without changing offsets. Strings
 // and escapes are tracked; serde_json checks the remaining JSON syntax.
-fn normalize(input: &str) -> Result<(String, usize, bool)> {
+fn mask_comments(input: &str) -> Result<Vec<u8>> {
     let b = input.as_bytes();
     let mut out = b.to_vec();
     let mut i = 0;
@@ -33,6 +33,12 @@ fn normalize(input: &str) -> Result<(String, usize, bool)> {
         }
         i += 1;
     }
+    Ok(out)
+}
+fn normalize(input: &str) -> Result<(String, usize, bool)> {
+    let mut out=mask_comments(input)?;
+    let mut i;
+    let mut string;
     let end = out.iter().rposition(|c| !c.is_ascii_whitespace()).ok_or("Empty debug.json")?;
     if out[end] != b']' { return Err("Expected a top-level debug array".into()); }
     let trailing = out[..end].iter().rfind(|c| !c.is_ascii_whitespace()) == Some(&b',');
@@ -110,26 +116,118 @@ fn staged_scenario(text:&str)->Result<Value>{
     if v.get("adapter").and_then(Value::as_str).is_none_or(|a|a.trim().is_empty()) || !matches!(v.get("request").and_then(Value::as_str),Some("launch"|"attach")) { return Err("Invalid adapter or request".into()); }
     Ok(v)
 }
-pub fn publish() -> Result<Value> {
-    use std::{fs::{self, OpenOptions}, io::Write, time::{SystemTime, UNIX_EPOCH}};
+// Only standard installation and config paths are accepted; no caller-supplied paths.
+fn installed_roots() -> Result<(std::path::PathBuf,std::path::PathBuf)> {
+    use std::fs;
     let (root,config)=roots()?;
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     let installed=root.join("installed/lathe-run-configurations/native");
     let installed=fs::canonicalize(installed).map_err(|e|format!("Expected standard installation: {e}"))?;
     let exe=fs::canonicalize(exe).map_err(|e|e.to_string())?;
     if exe.parent().and_then(|p|p.parent())!=Some(installed.as_path()) { return Err("Nonstandard Lathe data directory; export and merge manually".into()); }
+    Ok((root,config))
+}
+
+// A revision label is generated from the exact serialized native scenario
+// excluding label. Never classify merely by the LT- prefix. Edited scenarios,
+// arbitrary user labels and old probe fixtures are deliberately excluded.
+fn managed_label(v:&Value)->Option<&str> {
+    if v.get("adapter").and_then(Value::as_str).is_none_or(|a|a.trim().is_empty())||!matches!(v.get("request").and_then(Value::as_str),Some("launch"|"attach")){return None;}
+    let label=v.get("label")?.as_str()?;
+    let (identity,name)=label.strip_prefix("LT-")?.split_once(' ')?;
+    let (id,hash)=identity.split_once('-')?;
+    let n=id.parse::<u64>().ok()?;
+    if n==0||n.to_string()!=id||hash.len()!=16||name.is_empty()||label.chars().any(char::is_control) {return None;}
+    let mut content=v.clone();content.as_object_mut()?.remove("label");
+    let bytes=serde_json::to_vec(&content).ok()?;
+    let actual=bytes.iter().fold(0xcbf29ce484222325u64,|h,b|(h^u64::from(*b)).wrapping_mul(0x100000001b3));
+    if format!("{actual:016x}")==hash {Some(label)}else{None}
+}
+fn candidates(input:&str)->Result<Vec<String>> {
+    let(clean,_,_)=normalize(input)?;
+    let entries:Vec<Value>=serde_json::from_str(&clean).map_err(|e|e.to_string())?;
+    let mut seen=std::collections::BTreeSet::new();
+    let mut result=Vec::new();
+    for e in &entries {
+        if let Some(label)=managed_label(e) {
+            // Duplicate identities are ambiguous; fail instead of deleting either.
+            if !seen.insert(label){return Err("Duplicate generated scenario label; inspect debug.json manually".into());}
+            if entries.iter().filter(|v|v.get("label").and_then(Value::as_str)==Some(label)).count()!=1{return Err("Ambiguous generated scenario label".into());}
+            result.push(label.to_string());
+        }
+    }
+    Ok(result)
+}
+// Remove only exact reviewed generated scenario objects and redundant outer
+// commas. Preserve bytes of retained objects, outside comments and whitespace.
+fn remove_selected(input:&str, labels:&[String])->Result<Option<String>> {
+    if labels.is_empty(){return Ok(None);}
+    let allowed=candidates(input)?;
+    let selected:std::collections::BTreeSet<_>=labels.iter().map(String::as_str).collect();
+    if selected.len()!=labels.len()||labels.iter().any(|l|!allowed.contains(l)){return Err("Cleanup selection changed; review again".into());}
+    let(clean,_,_)=normalize(input)?;
+    let entries:Vec<Value>=serde_json::from_str(&clean).map_err(|e|e.to_string())?;
+    if entries.iter().any(|v|!v.is_object()){return Err("Expected scenario objects".into());}
+    let masked=mask_comments(input)?;
+    let mut ranges=Vec::new();let mut commas=Vec::new();let mut depth=0usize;let mut quoted=false;let mut escaped=false;let mut start=0;
+    for (i,&c) in masked.iter().enumerate(){
+        if quoted { if escaped{escaped=false;}else if c==b'\\'{escaped=true;}else if c==b'"'{quoted=false;}continue; }
+        match c {
+            b'"'=>quoted=true,
+            b'{'|b'['=>{if depth==1{start=i;}depth+=1;},
+            b'}'|b']'=>{depth=depth.checked_sub(1).ok_or("Invalid nesting")?;if depth==1{ranges.push((start,i+1));}},
+            b',' if depth==1=>commas.push(i),_=>{},
+        }
+    }
+    if ranges.len()!=entries.len(){return Err("Cannot locate scenario ranges".into());}
+    let mut keep=Vec::new();let mut remove=Vec::new();let mut expected=Vec::new();
+    for (i,e) in entries.into_iter().enumerate(){if managed_label(&e).is_some_and(|l|selected.contains(l)){remove.push(ranges[i]);}else{keep.push(i);expected.push(e);}}
+    // Between two retained entries, keep the first comma following the former.
+    let mut keep_commas=std::collections::BTreeSet::new();
+    for pair in keep.windows(2){let end=ranges[pair[0]].1;let next=ranges[pair[1]].0;let comma=commas.iter().copied().find(|c|*c>=end&&*c<next).ok_or("Missing separator")?;keep_commas.insert(comma);}
+    for comma in commas {if !keep_commas.contains(&comma){remove.push((comma,comma+1));}}
+    remove.sort_unstable();let mut out=String::new();let mut prev=0;
+    for (a,b) in remove {if a<prev{return Err("Overlapping cleanup ranges".into());}out.push_str(&input[prev..a]);prev=b;}
+    out.push_str(&input[prev..]);
+    let(clean,_,_)=normalize(&out)?;let actual:Vec<Value>=serde_json::from_str(&clean).map_err(|e|e.to_string())?;
+    if actual!=expected{return Err("Cleanup verification failed".into());}
+    Ok(Some(out))
+}
+pub fn cleanup_list()->Result<Value>{
+    let(_,config)=installed_roots()?;
+    Ok(json!({"labels":candidates(&read_limited(&config.join("debug.json"),MAX_BYTES)?)?}))
+}
+pub fn cleanup()->Result<Value>{
+    let(root,config)=installed_roots()?;
+    let request=root.join("work/lathe-run-configurations/debug-cleanup-request.json");
+    let labels:Vec<String>=serde_json::from_str(&read_limited(&request,MAX_BYTES)?).map_err(|e|e.to_string())?;
+    let path=config.join("debug.json");let original=read_limited(&path,MAX_BYTES)?;
+    let Some(updated)=remove_selected(&original,&labels)? else{return Ok(json!({"removed":0}));};
+    let backup=replace_with_backup(&path,&original,&updated)?;
+    Ok(json!({"removed":labels.len(),"backup":backup}))
+}
+pub fn publish() -> Result<Value> {
+    let (root,config)=installed_roots()?;
     let request=root.join("work/lathe-run-configurations/debug-publish-request.json");
     let scenario=staged_scenario(&read_limited(&request,32768)?)?;
     let label=scenario["label"].as_str().ok_or("Missing label")?;
     // Existing global file only. Native Open Debug Tasks can create it.
     let path=config.join("debug.json");
-    let metadata=fs::symlink_metadata(&path).map_err(|e|format!("{}: {e}; open global debug.json using native Open Debug Tasks first",path.display()))?;
+    let metadata=std::fs::symlink_metadata(&path).map_err(|e|format!("{}: {e}; open global debug.json using native Open Debug Tasks first",path.display()))?;
     if !metadata.file_type().is_file(){return Err("Global debug.json is not a regular file".into());}
     let read=||read_limited(&path,MAX_BYTES);
     let original=read()?;
     let Some(updated) = append(&original, &scenario)? else {
         return Ok(json!({"path":path,"label":label,"changed":false}));
     };
+    let backup=replace_with_backup(&path,&original,&updated)?;
+    Ok(json!({"path":path,"backup":backup,"label":label,"changed":true}))
+}
+fn replace_with_backup(path:&std::path::Path,original:&str,updated:&str)->Result<std::path::PathBuf>{
+    use std::{fs::{self,OpenOptions},io::Write,time::{SystemTime,UNIX_EPOCH}};
+    let metadata=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
+    if !metadata.file_type().is_file(){return Err("Global debug.json is not a regular file".into());}
+    let read=||read_limited(path,MAX_BYTES);
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
     let suffix = format!("{}.{}", std::process::id(), stamp);
     let backup = path.with_file_name(format!("debug.json.lathe-tools-{suffix}.bak"));
@@ -139,9 +237,9 @@ pub fn publish() -> Result<Value> {
         f.set_permissions(permissions).map_err(|e| e.to_string())?;
         f.write_all(contents.as_bytes()).and_then(|_| f.sync_all()).map_err(|e| e.to_string())
     }
-    write_new(&backup, &original, metadata.permissions())?;
+    write_new(&backup, original, metadata.permissions())?;
     let replace = (|| {
-        write_new(&temp, &updated, metadata.permissions())?;
+        write_new(&temp, updated, metadata.permissions())?;
         // Optimistic comparison, not a cross-editor transaction. Close debug.json before testing.
         if read()? != original { return Err("debug.json changed during publication; no replacement performed".into()); }
         fs::rename(&temp, &path).map_err(|e| format!("Atomic replacement failed: {e}"))?;
@@ -149,12 +247,28 @@ pub fn publish() -> Result<Value> {
     })();
     if replace.is_err() { let _ = fs::remove_file(&temp); }
     replace?;
-    Ok(json!({"path":path,"backup":backup,"label":label,"changed":true}))
+    Ok(backup)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn generated()->Value {
+        let mut v=json!({"adapter":"Delve","program":"./app","request":"launch"});
+        let bytes=serde_json::to_vec(&v).unwrap();let hash=bytes.iter().fold(0xcbf29ce484222325u64,|h,b|(h^u64::from(*b)).wrapping_mul(0x100000001b3));
+        v["label"]=json!(format!("LT-1-{hash:016x} App"));v
+    }
+    #[test] fn cleanup_only_exact_generated_values(){
+        let a=generated();let label=a["label"].as_str().unwrap().to_string();let mut edited=a.clone();edited["label"]=json!(format!("{} edited",label));edited["program"]=json!("other");
+        let text=format!("[// keep\n {}, /* keep also */ {}, {{\"label\":\"User\"}},]",a,edited);
+        assert_eq!(candidates(&text).unwrap(),vec![label.clone()]);
+        let out=remove_selected(&text,&[label]).unwrap().unwrap();assert!(out.contains("// keep")&&out.contains("/* keep also */")&&out.contains("User"));assert!(candidates(&out).unwrap().is_empty());
+    }
+    #[test] fn cleanup_empty_array_and_ambiguous(){
+        let a=generated();let label=a["label"].as_str().unwrap().to_string();
+        let src=format!("[{}, /* preserve */ ]",a);let out=remove_selected(&src,&[label.clone()]).unwrap().unwrap();assert!(out.contains("/* preserve */"));
+        assert!(remove_selected(&format!("[{},{}]",a,a),&[label]).is_err());
+    }
     fn scenario() -> Value { json!({"label": "LT-1-test", "program": "test"}) }
     #[test]
     fn preserves_jsonc_and_existing_values() {

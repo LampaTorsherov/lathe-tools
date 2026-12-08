@@ -53,7 +53,7 @@ pub enum Chain {
     Windows,
 }
 impl Chain {
-    pub const OPTIONS: &[(&str, &str)] = &[("separate", "Run directly (build separately)"), ("posix", "Build then run (POSIX sh)"), ("windows", "Build then run (Windows PowerShell)")];
+    pub const OPTIONS: &[(&str, &str)] = &[("separate", "Do not build (separate actions)"), ("posix", "Build first (POSIX)"), ("windows", "Build first (Windows)")];
     pub fn key(self) -> &'static str { match self { Self::Separate => "separate", Self::Posix => "posix", Self::Windows => "windows" } }
     pub fn parse(s: &str) -> Result<Self,String> { match s { "separate" => Ok(Self::Separate), "posix" => Ok(Self::Posix), "windows" => Ok(Self::Windows), _ => Err("Unknown build/run strategy".into()) } }
 }

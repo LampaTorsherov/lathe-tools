@@ -1,0 +1,59 @@
+{
+  "schema": 2,
+  "profiles": [
+    {
+      "label": "Go A",
+      "category": "Go examples",
+      "command": "./debug-a.exe",
+      "args": [],
+      "cwd": null,
+      "env": {},
+      "reveal": "always",
+      "build": {
+        "command": "go",
+        "args": [
+          "build",
+          "-gcflags=all=-N -l",
+          "-o",
+          "./debug-a.exe",
+          "./cmd/A"
+        ]
+      },
+      "debug": {
+        "adapter": "Delve",
+        "request": "launch",
+        "mode": "exec",
+        "program": "./debug-a.exe",
+        "before_launch": true
+      },
+      "chain": "windows"
+    },
+    {
+      "label": "Go B",
+      "category": "Go examples",
+      "command": "./debug-b.exe",
+      "args": [],
+      "cwd": null,
+      "env": {},
+      "reveal": "always",
+      "build": {
+        "command": "go",
+        "args": [
+          "build",
+          "-gcflags=all=-N -l",
+          "-o",
+          "./debug-b.exe",
+          "./cmd/B"
+        ]
+      },
+      "debug": {
+        "adapter": "Delve",
+        "request": "launch",
+        "mode": "exec",
+        "program": "./debug-b.exe",
+        "before_launch": true
+      },
+      "chain": "windows"
+    }
+  ]
+}

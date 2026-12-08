@@ -8,13 +8,16 @@ struct Draft {
     profile: Profile,
     token: u64,
     review: bool,
+    go: Option<GoPreset>,
+    choosing_preset: bool,
+    env_key: String,
 }
+#[derive(Clone)]
+struct GoPreset { package: String, output: String, target: String }
 #[derive(Default)]
 struct Ui {
     draft: Option<Draft>,
     collapsed: BTreeSet<String>,
-    error: Option<String>,
-    notice: Option<String>,
     exchange: Option<Session<exchange::Portable>>,
     last_export: Option<String>,
 }
@@ -34,17 +37,15 @@ pub fn short(value: &str, max: usize) -> String {
 fn button(view: &mut ViewBuilder, id: &str, label: &str, icon: Option<&str>, tip: &str, disabled: bool) {
     view.push(NodeKind::Button(ButtonNode { id:id.into(), label:label.into(), icon:icon.map(str::to_string), tooltip:Some(tip.into()), disabled }));
 }
-pub fn notice(message: String) { UI.with(|ui| ui.borrow_mut().notice = Some(message)); }
+pub fn notice(message: String) { let _ = api::show_notification(api::NotificationLevel::Info, &message); }
 pub fn exported(name: String) { UI.with(|ui| ui.borrow_mut().last_export = Some(name)); }
 
 pub fn render() -> api::Result<()> {
     let mut view = ViewBuilder::column();
     UI.with(|state| {
         let ui = state.borrow();
-        if let Some(error) = &ui.error { view.toned_text(&short(error, 500), TextStyle::Body, Tone::Error); }
         if let Some(session) = &ui.exchange { session.render(&mut view); return; }
         if let Some(d) = &ui.draft { render_editor(&mut view,d); return; }
-        if let Some(n) = &ui.notice { view.text(&short(n,500),TextStyle::Muted); }
         match storage::load() {
             Ok(store) => render_profiles(&mut view, &store, &ui),
             Err(e) => { view.toned_text(&short(&e,500),TextStyle::Body,Tone::Error).button("refresh","Retry",None); }
@@ -98,38 +99,46 @@ fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {
         r.text(&format!("{} configuration(s)",store.profiles.len()),TextStyle::Muted).spacer();
         if ui.last_export.is_some() { button(r,"open-last-export","",Some("file"),"Open last export (local window)",false); }
     });
-    if let Some(f)=&ui.last_export { if let Ok(path)=exchange_ui::export_path(f) { for chunk in path.chars().collect::<Vec<_>>().chunks(1500){v.text(&chunk.iter().collect::<String>(),TextStyle::Muted);} } }
+
 }
 
 fn field(v: &mut ViewBuilder,d:&Draft,key:&str,label:&str,value:&str,placeholder:&str) {
     v.text(label,TextStyle::Muted);
     v.text_input(&d.id(key),value,Some(placeholder));
 }
-fn args_editor(v:&mut ViewBuilder,d:&Draft,scope:&str,args:&[String]) {
-    v.nested(true,|r| {
-        r.text("Arguments",TextStyle::Muted).spacer();
-        button(r,&d.id(&format!("add-{scope}-arg")),"",Some("plus"),"Add argument",args.len()>=128);
-    });
+fn args_editor(v: &mut ViewBuilder,d:&Draft,scope:&str,args:&[String]) {
+    v.text("Arguments (one value per field)",TextStyle::Muted);
     for (i,arg) in args.iter().enumerate() {
-        v.nested(true,|r| {
-            r.text_input(&d.id(&format!("{scope}-arg-{i}")),arg,Some("Argument (empty allowed)"));
-            button(r,&d.id(&format!("remove-{scope}-arg-{i}")),"",Some("trash"),"Remove argument",false);
-        });
+        v.nested(true,|r| { r.text(&format!("Argument {}",i+1),TextStyle::Muted); r.spacer();
+            button(r,&d.id(&format!("remove-{scope}-arg-{i}")),"Remove",None,"Remove argument",false); });
+        v.text_input(&d.id(&format!("{scope}-arg-{i}")),arg,Some("Argument (empty allowed)"));
     }
+    button(v,&d.id(&format!("add-{scope}-arg")),"Add argument",Some("plus"),"Add argument",args.len()>=128);
 }
 fn render_editor(v:&mut ViewBuilder,d:&Draft) {
     let p=&d.profile;
     v.text(if d.original.is_some(){"Edit configuration"}else{"New configuration"},TextStyle::Heading);
+    if d.choosing_preset {
+        v.text("Choose a starting template",TextStyle::Muted);
+        for (key,label) in PRESETS {v.button(&d.id(&format!("preset-{key}")),label,None);}
+        v.divider().button(&d.id("cancel"),"Cancel",None);
+        return;
+    }
+    if let Some(g)=&d.go {
+        v.text("Go application",TextStyle::Heading);
+        v.text("Choose a main package and a unique output path. Build, Run and Debug will be generated for the target OS. Enter applies each field.",TextStyle::Muted);
+        field(v,d,"go-package","Main package",&g.package,"./cmd/A");
+        v.text("Target OS (execution, not IDE)",TextStyle::Muted).select(&d.id("go-target"),&[("windows","Windows"),("posix","Linux / macOS")],if g.target.is_empty(){None}else{Some(g.target.as_str())});
+        field(v,d,"go-output","Executable output",&g.output,"e.g. ./debug-a.exe");
+        v.nested(true,|r| {r.button(&d.id("cancel"),"Cancel",None);r.button(&d.id("go-apply"),"Create profile",None);});
+        return;
+    }
     if d.review {
         v.text("Review exact saved values. Go back if the last keystrokes are missing.",TextStyle::Muted);
         v.scrolling(|r| {
             // Explicit snapshot confirmation avoids Save racing the host's debounced text events.
             let value=serde_json::to_value(exchange::Portable::from(p)).unwrap_or_default();
-            if let Some(fields)=value.as_object(){ for (name,value) in fields {
-                r.text(name,TextStyle::Muted);
-                let txt=exchange_ui::visible(&value.to_string());
-                for chunk in txt.chars().collect::<Vec<_>>().chunks(120) { r.text(&chunk.iter().collect::<String>(),TextStyle::Code); }
-            }}
+            exchange_ui::render_values(r,&value);
         });
         v.nested(true,|r| {r.button(&d.id("back"),"Back",Some("arrow_left")).spacer().button(&d.id("commit"),"Save",Some("check"));});
         return;
@@ -145,7 +154,8 @@ fn render_editor(v:&mut ViewBuilder,d:&Draft) {
         if let Some(b)=&p.build {
             field(v,d,"build-command","Build executable",&b.command,"Executable");
             args_editor(v,d,"build",&b.args);
-            if p.can_run() { v.text("Run strategy (target OS)",TextStyle::Muted).select(&d.id("chain"),Chain::OPTIONS,Some(p.chain.key())); }
+            v.text("Before Run (target OS)",TextStyle::Muted).select(&d.id("chain"),Chain::OPTIONS,Some(p.chain.key()));
+            v.text("Build always runs independently; choose Build first to also build when running the executable.",TextStyle::Muted);
         }
         v.divider().checkbox(&d.id("debug-enabled"),"Debug",p.debug.is_some());
         if let Some(debug)=&p.debug {
@@ -155,17 +165,20 @@ fn render_editor(v:&mut ViewBuilder,d:&Draft) {
             field(v,d,"mode","Mode",&debug.mode,"Optional adapter mode");
             args_editor(v,d,"debug",&debug.args);
             if p.build.is_some() && debug.request=="launch" { v.checkbox(&d.id("before-launch"),"Build before debugging",debug.before_launch); }
-            v.nested(true,|r|{r.text("Adapter options (advanced)",TextStyle::Muted).spacer();button(r,&d.id("add-option"),"",Some("plus"),"Add typed DAP option",debug.options.len()>=64);});
+            v.nested(true,|r|{r.text("Adapter options (advanced)",TextStyle::Muted).spacer();button(r,&d.id("add-option"),"Add option",Some("plus"),"Add typed DAP option",debug.options.len()>=64);});
             for (i,(k,val)) in debug.options.iter().enumerate() {
-                v.nested(true,|r| {r.text(&short(k,32),TextStyle::Body);r.spacer();button(r,&d.id(&format!("option-{i}")),&short(&val.to_string(),35),None,"Edit JSON value",false);button(r,&d.id(&format!("remove-option-{i}")),"",Some("trash"),"Remove option",false);});
+                v.nested(true,|r| {r.text(&short(k,32),TextStyle::Body);r.spacer();button(r,&d.id(&format!("option-{i}")),&short(&val.to_string(),35),None,"Edit JSON value",false);button(r,&d.id(&format!("remove-option-{i}")),"Remove",None,"Remove option",false);});
             }
         }
         v.divider().text("Execution context",TextStyle::Heading);
         field(v,d,"cwd","Working directory",p.cwd.as_deref().unwrap_or(""),"Current workspace (empty)");
-        v.nested(true,|r| {r.text("Environment",TextStyle::Muted).spacer();button(r,&d.id("add-env"),"",Some("plus"),"Add environment variable",p.env.len()>=128);});
+        v.text("Environment",TextStyle::Heading);
         for (i,(key,val)) in p.env.iter().enumerate(){
-            v.text(key,TextStyle::Muted).nested(true,|r|{r.text_input(&d.id(&format!("env-{i}")),val,Some("Value"));button(r,&d.id(&format!("remove-env-{i}")),"",Some("trash"),"Remove variable",false);});
+            v.nested(true,|r|{r.text(key,TextStyle::Muted);r.spacer();button(r,&d.id(&format!("remove-env-{i}")),"Remove",None,"Remove variable",false);});
+            v.text_input(&d.id(&format!("env-{i}")),val,Some("Value"));
         }
+        v.text_input(&d.id("env-key"),&d.env_key,Some("New variable name"));
+        button(v,&d.id("add-env"),"Add variable",Some("plus"),"Add environment variable",p.env.len()>=128);
         v.text("Terminal",TextStyle::Muted).select(&d.id("reveal"),Reveal::OPTIONS,Some(p.reveal.key()));
         v.text("Common cwd/env apply to all phases. Env and DAP options are plaintext. For SSH leave cwd empty unless compatible with the host.",TextStyle::Muted);
     });
@@ -176,42 +189,51 @@ fn draft()->api::Result<Draft>{UI.with(|u|u.borrow().draft.clone().ok_or_else(||
 fn set_draft(d:Option<Draft>){UI.with(|u|u.borrow_mut().draft=d);}
 fn start_draft(profile:Profile,original:Option<Profile>)->api::Result<()> {
     ensure_no_draft()?;
-    UI.with(|u|{let mut u=u.borrow_mut();u.error=None;u.draft=Some(Draft{profile,original,token:token(),review:false});}); Ok(())
+    UI.with(|u|{let mut u=u.borrow_mut();u.draft=Some(Draft{profile,original,token:token(),review:false,go:None,choosing_preset:false,env_key:String::new()});}); Ok(())
 }
 pub fn pending()->Option<Pending>{UI.with(|u|{let u=u.borrow();Pending::from_state(u.draft.is_some(),u.exchange.as_ref().map(|s|s.importing))})}
 pub fn ensure_no_draft()->api::Result<()> { if let Some(p)=pending(){Err(format!("Pending {}. Resume or cancel using the status picker.",p.label()))}else{Ok(())} }
-fn discard_pending(u:&mut Ui)->bool{let a=u.draft.take().is_some();let b=u.exchange.take().is_some();u.error=None;a||b}
-pub fn cancel_pending()->api::Result<()>{UI.with(|u|{let mut u=u.borrow_mut();if discard_pending(&mut u){u.notice=Some("Pending operation cancelled; no changes saved.".into());}});crate::refresh()}
+fn discard_pending(u:&mut Ui)->bool{let a=u.draft.take().is_some();let b=u.exchange.take().is_some();a||b}
+pub fn cancel_pending()->api::Result<()>{if UI.with(|u|discard_pending(&mut u.borrow_mut())) { notice("Pending operation cancelled; no changes saved.".into()); }crate::refresh()}
 pub fn open_last_export()->api::Result<()>{let f=UI.with(|u|u.borrow().last_export.clone()).ok_or("No export in this IDE session")?;exchange_ui::open_export(&f)}
 
+const PRESETS: &[(&str,&str)] = &[("custom","Custom command / executable"),("build","Build & Launch"),("debug","Run / Debug"),("attach","Debug Attach"),("go","Go application")];
 pub fn begin_new()->api::Result<()> {
     ensure_no_draft()?;
     if storage::load()?.profiles.len()>=MAX_PROFILES{return Err("Profile limit reached".into());}
-    let choices=[("custom","Custom command / executable"),("build","Build & Launch"),("debug","Run / Debug"),("attach","Debug Attach"),("go","Go application (optional preset)")];
-    let items=choices.iter().map(|(id,label)|PickItem{id:(*id).into(),label:(*label).into(),detail:None}).collect::<Vec<_>>();
-    let Some(choice)=api::quick_pick("New configuration",&items)? else{return Ok(());};
-    let mut p=Profile::blank();p.category.clear();
-    match choice.as_str(){
+    let mut p=Profile::blank();p.category.clear();start_draft(p,None)?;
+    UI.with(|u|{if let Some(d)=u.borrow_mut().draft.as_mut(){d.choosing_preset=true;}});
+    Ok(())
+}
+fn apply_preset(d:&mut Draft,choice:&str)->api::Result<()> {
+    match choice {
         "custom"=>{},
-        "build"=>p.build=Some(BuildSpec::default()),
-        "debug"=>p.debug=Some(DebugSpec::default()),
-        "attach"=>p.debug=Some(DebugSpec{request:"attach".into(),..Default::default()}),
-        "go"=>{
-            let Some(package)=api::prompt_input("Go package (e.g. ./cmd/A)",Some("./cmd/A"))? else{return Ok(());};
-            if package.trim().is_empty(){return Err("Package is required".into());}
-            let targets=[PickItem{id:"windows".into(),label:"Windows target (.exe)".into(),detail:None},PickItem{id:"posix".into(),label:"Linux / macOS target".into(),detail:None}];
-            let Some(target)=api::quick_pick("Target OS (not the IDE client)",&targets)? else{return Ok(());};
-            let Some(output)=api::prompt_input("Debug output path (unique per main; e.g. ./debug-a.exe or ./debug-a)",Some(if target=="windows"{"./debug-app.exe"}else{"./debug-app"}))? else{return Ok(());};
-            if output.trim().is_empty(){return Err("Output path is required".into());}
-            p.label=short(&package,80);p.command="go".into();p.args=vec!["run".into(),package.clone()];
-            p.build=Some(BuildSpec{command:"go".into(),args:vec!["build".into(),"-gcflags=all=-N -l".into(),"-o".into(),output.clone(),package]});
-            p.debug=Some(DebugSpec{adapter:"Delve".into(),mode:"exec".into(),program:output,before_launch:true,..Default::default()});
-        },
+        "build"=>d.profile.build=Some(BuildSpec::default()),
+        "debug"=>d.profile.debug=Some(DebugSpec::default()),
+        "attach"=>d.profile.debug=Some(DebugSpec{request:"attach".into(),..Default::default()}),
+        "go"=>d.go=Some(GoPreset{package:"./cmd/A".into(),output:String::new(),target:String::new()}),
         _=>return Err("Unknown preset".into()),
     }
-    start_draft(p,None)
+    d.choosing_preset=false;d.renew();Ok(())
 }
 pub fn begin_edit(profile:Profile)->api::Result<()>{start_draft(profile.clone(),Some(profile))}
+
+fn go_profile(g:&GoPreset)->api::Result<Profile>{
+    let package=g.package.trim(); let output=g.output.trim();
+    if package.is_empty() || package.starts_with('-') || output.is_empty() { return Err("Main package and executable output are required".into()); }
+    let (chain, executable)=match g.target.as_str(){
+        "windows" if output.to_ascii_lowercase().ends_with(".exe") => (Chain::Windows,output.to_string()),
+        "windows" => return Err("Windows executable output must end with .exe".into()),
+        "posix" => (Chain::Posix,output.to_string()),
+        _=>return Err("Choose the target OS".into()),
+    };
+    // Require explicit relative or absolute paths, avoiding PATH-based lookup.
+    if !executable.starts_with("./") && !executable.starts_with(".\\") && !executable.starts_with('/') && !(g.target=="windows" && executable.as_bytes().get(1)==Some(&b':')) { return Err("Use an explicit output path, e.g. ./debug-a.exe or ./debug-a".into()); }
+    let mut p=Profile::blank();p.category.clear();p.label=short(package,80);p.command=executable.clone();p.chain=chain;
+    p.build=Some(BuildSpec{command:"go".into(),args:vec!["build".into(),"-gcflags=all=-N -l".into(),"-o".into(),output.into(),package.into()]});
+    p.debug=Some(DebugSpec{adapter:"Delve".into(),mode:"exec".into(),program:output.into(),before_launch:true,..Default::default()});
+    Ok(p)
+}
 
 fn args_mut<'a>(p:&'a mut Profile,scope:&str)->api::Result<&'a mut Vec<String>> { match scope{"run"=>Ok(&mut p.args),"build"=>Ok(&mut p.build.as_mut().ok_or("No build")?.args),"debug"=>Ok(&mut p.debug.as_mut().ok_or("No debug")?.args),_=>Err("Unknown argument scope".into())} }
 fn split_index(s:&str)->api::Result<(&str,usize)>{let(k,i)=s.rsplit_once('-').ok_or("Invalid row")?;Ok((k,i.parse().map_err(|_|"Invalid row index")?))}
@@ -227,18 +249,33 @@ fn set_text(p:&mut Profile,key:&str,value:&str)->api::Result<()> {
     } Ok(())
 }
 fn edit_event(id:&str,event:&ViewEvent)->api::Result<bool>{
-    let mut d=draft()?;
+    let mut d=match draft(){Ok(d)=>d,Err(_)=>return Ok(false)};
     let prefix=d.id("");
     let Some(key)=id.strip_prefix(prefix.as_str()) else{return Ok(false);};
+    if d.choosing_preset {
+        if !matches!(event,ViewEvent::Clicked){return Ok(false);}
+        if key=="cancel"{set_draft(None);return Ok(true);}
+        let Some(preset)=key.strip_prefix("preset-") else{return Ok(false);};
+        apply_preset(&mut d,preset)?;set_draft(Some(d));return Ok(true);
+    }
+    if let Some(g)=d.go.as_mut(){
+        match (key,event){
+            ("cancel",ViewEvent::Clicked)=>{set_draft(None);return Ok(true);},
+            ("go-apply",ViewEvent::Clicked)=>{d.profile=go_profile(g)?;d.go=None;d.renew();set_draft(Some(d));return Ok(true);},
+            ("go-target",ViewEvent::Selected(v))=>{g.target=v.clone();set_draft(Some(d));return Ok(true);},
+            ("go-package"|"go-output",ViewEvent::InputChanged(v)|ViewEvent::Submitted(v))=>{if v.len()>2000||v.contains('\0'){return Err("Invalid preset field".into());}if key=="go-package"{g.package=v.clone();}else{g.output=v.clone();}set_draft(Some(d));return Ok(false);},
+            _=>return Ok(false),
+        }
+    }
     if let ViewEvent::InputChanged(value)|ViewEvent::Submitted(value)=event{
         if d.review{return Ok(false);}
-        set_text(&mut d.profile,key,value)?;set_draft(Some(d));return Ok(matches!(event,ViewEvent::Submitted(_))); // keep focus on ordinary changes; Enter flushes host input
+        if key=="env-key" { if value.chars().count()>2000||value.contains('\0'){return Err("Invalid variable name".into());} d.env_key=value.clone(); } else { set_text(&mut d.profile,key,value)?; }set_draft(Some(d));return Ok(false); // keep focus on ordinary changes; Enter flushes host input
     }
     if d.review {
         if !matches!(event,ViewEvent::Clicked){return Ok(false);}
         match key {
             "back"=>{d.review=false;d.renew();set_draft(Some(d));},
-            "commit"=>{let mut store=storage::load()?;let existing=if let Some(original)=&d.original{if store.get(original.id)?!=original{return Err("Profile changed; cancel and reopen editor".into());}Some(original.id)}else{None};store.save_profile(d.profile,existing)?;storage::save(&store)?;set_draft(None);},
+            "commit"=>{let mut store=storage::load()?;let existing=if let Some(original)=&d.original{if store.get(original.id)?!=original{return Err("Profile changed; cancel and reopen editor".into());}Some(original.id)}else{None};store.save_profile(d.profile,existing)?;storage::save(&store)?;set_draft(None);notice("Configuration saved.".into());},
             _=>return Ok(false),
         } return Ok(true);
     }
@@ -252,7 +289,7 @@ fn edit_event(id:&str,event:&ViewEvent)->api::Result<bool>{
         ("chain",ViewEvent::Selected(value))=>p.chain=Chain::parse(value)?,
         ("reveal",ViewEvent::Selected(value))=>p.reveal=Reveal::parse(value)?,
         ("request",ViewEvent::Selected(value))=>{let debug=p.debug.as_mut().ok_or("No debug")?;debug.request=value.clone();if value=="attach"{debug.before_launch=false;}},
-        ("add-env",ViewEvent::Clicked)=>{if p.env.len()>=128{return Err("Too many variables".into());}let Some(k)=api::prompt_input("Environment variable name",None)? else{return Ok(false);};if k.is_empty()||k.contains('=')||k.contains('\0')||p.env.contains_key(&k){return Err("Invalid or duplicate variable name".into());}p.env.insert(k,String::new());},
+        ("add-env",ViewEvent::Clicked)=>{if p.env.len()>=128{return Err("Too many variables".into());}let k=d.env_key.trim();if k.is_empty()||k.contains('=')||k.contains('\0')||p.env.contains_key(k){return Err("Invalid or duplicate variable name".into());}p.env.insert(k.into(),String::new());d.env_key.clear();},
         ("add-option",ViewEvent::Clicked)=>{let opts=&mut p.debug.as_mut().ok_or("No debug")?.options;if opts.len()>=64{return Err("Too many options".into());}let Some(k)=api::prompt_input("Adapter-specific property name",None)? else{return Ok(false);};if k.trim().is_empty()||DebugSpec::reserved(&k)||opts.contains_key(&k){return Err("Invalid, reserved or duplicate option".into());}let Some(value)=api::prompt_input("JSON value (string, number, boolean, array or object)",None)? else{return Ok(false);};opts.insert(k,serde_json::from_str(&value).map_err(|e|e.to_string())?);},
         (key,ViewEvent::Clicked) if key.starts_with("add-")&&key.ends_with("-arg")=>{let scope=&key[4..key.len()-4];let args=args_mut(p,scope)?;if args.len()>=128{return Err("Too many arguments".into());}args.push(String::new());},
         (key,ViewEvent::Clicked) if key.starts_with("remove-")=>{let(kind,i)=split_index(&key[7..])?;match kind{
@@ -293,7 +330,7 @@ fn main_event(id:&str,event:&ViewEvent)->api::Result<()> {
 }
 pub fn on_event(id:&str,event:&ViewEvent)->api::Result<()> {
     let result=if id.starts_with("exchange-"){exchange_event(id,event).map(|_|true)}else if id.starts_with("draft-"){edit_event(id,event)}else{main_event(id,event).map(|_|true)};
-    match result {Ok(false)=>return Ok(()),Ok(true)=>UI.with(|u|u.borrow_mut().error=None),Err(e)=>UI.with(|u|u.borrow_mut().error=Some(e))};
+    match result {Ok(false)=>return Ok(()),Ok(true)=>{},Err(e)=>{api::show_notification(api::NotificationLevel::Error,&e)?;return Ok(());}};
     refresh_status().and(render())
 }
 
@@ -301,20 +338,21 @@ pub fn import_file()->api::Result<()> {
     ensure_no_draft()?;storage::load()?;
     let buffer=api::active_buffer()?.ok_or("Open the exchange JSON in a text editor, then invoke Import from Active File")?;
     let entries=exchange::parse(&buffer.text)?;
-    UI.with(|u|{let mut u=u.borrow_mut();u.error=None;u.notice=None;u.exchange=Some(Session::new(entries,true));});
+    UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,true));});
     crate::refresh()?;host::reveal_panel();Ok(())
 }
-fn start_export(entries:Vec<exchange::Portable>)->api::Result<()> {if entries.is_empty(){return Err("Nothing to export".into());}UI.with(|u|{let mut u=u.borrow_mut();u.error=None;u.notice=None;u.exchange=Some(Session::new(entries,false));});Ok(())}
+fn start_export(entries:Vec<exchange::Portable>)->api::Result<()> {if entries.is_empty(){return Err("Nothing to export".into());}UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,false));});Ok(())}
 pub fn begin_export()->api::Result<()>{ensure_no_draft()?;let store=storage::load()?;start_export(store.profiles.iter().map(exchange::Portable::from).collect())?;crate::refresh()?;host::reveal_panel();Ok(())}
 fn exchange_event(id:&str,event:&ViewEvent)->api::Result<()> {
     let action=UI.with(|u|u.borrow_mut().exchange.as_mut().ok_or("No active exchange")?.event(id,event))?;
     match action{
         Action::Changed=>{},Action::Cancel=>UI.with(|u|u.borrow_mut().exchange=None),
-        Action::Commit=>{let session=UI.with(|u|u.borrow().exchange.clone()).ok_or("No exchange")?;let entries=session.chosen();let msg=if session.importing{let(next,count)=exchange::merge(&storage::load()?,&entries)?;if count>0{storage::save(&next)?;}format!("Imported {count}; skipped {} identical. Nothing executed.",entries.len()-count)}else{let path=exchange::export(entries)?;exported(path.clone());format!("Exported {path}")};UI.with(|u|{let mut u=u.borrow_mut();u.exchange=None;u.notice=Some(msg);});},
+        Action::Commit=>{let session=UI.with(|u|u.borrow().exchange.clone()).ok_or("No exchange")?;let entries=session.chosen();let msg=if session.importing{let(next,count)=exchange::merge(&storage::load()?,&entries)?;if count>0{storage::save(&next)?;}format!("Imported {count}; skipped {} identical. Nothing executed.",entries.len()-count)}else{let path=exchange::export(entries)?;exported(path.clone());format!("Exported {}",exchange_ui::export_path(&path).unwrap_or(path))};UI.with(|u|u.borrow_mut().exchange=None);notice(msg);},
     }Ok(())
 }
 #[cfg(test)]
 mod tests{use super::*;
     #[test] fn cancel_preserves_other_state(){let mut u=Ui::default();u.exchange=Some(Session::new(vec![exchange::Portable::from(&Profile::blank())],true));u.collapsed.insert("Test".into());u.last_export=Some("test.json".into());assert!(discard_pending(&mut u));assert!(u.exchange.is_none()&&u.collapsed.contains("Test")&&u.last_export.is_some());assert!(!discard_pending(&mut u));}
+    #[test] fn go_preset_generates_real_build_run_debug(){let g=GoPreset{package:"./cmd/A".into(),output:"./debug-a.exe".into(),target:"windows".into()};let mut p=go_profile(&g).unwrap();p.id=1;p.validate().unwrap();assert_eq!(p.chain,Chain::Windows);assert_eq!(p.command,"./debug-a.exe");assert_eq!(p.build.unwrap().args,vec!["build","-gcflags=all=-N -l","-o","./debug-a.exe","./cmd/A"]);assert!(p.debug.unwrap().before_launch);}
     #[test] fn input_updates_only_named_field(){let mut p=Profile::blank();p.args.push("old".into());set_text(&mut p,"run-arg-0","a b").unwrap();assert_eq!(p.args,["a b"]);assert!(set_text(&mut p,"run-arg-1","x").is_err());}
 }

@@ -32,3 +32,5 @@ No compiled WASM or runtime test results are included. Run CI and the Sidebar ac
 ### Recover a hidden dock / open an export (0.5.1)
 
 Use the native Toggle panel command to reopen a pending review or editor. The palette **Cancel Pending Operation** discards only unsaved changes without reopening the panel; Refresh keeps them. For Run Configurations, status clicks also open a recovery picker while pending. After exporting, the manager displays the complete client path and **Open exported JSON (local window)**. You may also invoke **Open Last Export (Local Window)** from the palette for the latest file of this IDE session. Use a local window, never an SSH window, for this action. The file remains saved even if the editor cannot open it.
+
+The 0.6.0 UX correction uses actual native text fields, Add/Remove argument and variable controls, and Review & Save. `ui:status` is required for transient notifications; grant it after updating. Existing tasks and display style remain unchanged.

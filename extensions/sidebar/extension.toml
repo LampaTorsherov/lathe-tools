@@ -5,4 +5,4 @@ schema_version = 1
 authors = []
 description = "Custom task buttons with a native editor, ordering and display styles."
 requires = ["lathe"]
-lathe_capabilities = ["buffer:read", "ui:views", "ui:prompt", "tasks:spawn"]
+lathe_capabilities = ["buffer:read", "ui:views", "ui:prompt", "ui:status", "tasks:spawn"]

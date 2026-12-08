@@ -39,6 +39,7 @@ pub struct Session<T> {
     entries: Vec<T>,
     selected: Vec<bool>,
     focus: Option<usize>,
+    reviewed: Vec<bool>,
     include_env: bool,
 }
 
@@ -113,11 +114,31 @@ pub fn visible(s: &str) -> String {
     } else { format!("\\u{{{:x}}}", c as u32) }).collect::<Vec<_>>().concat()
 }
 
+// Plain, escaped audit display; preserve all values, never render input as markup.
+pub fn render_values(v: &mut ViewBuilder, value: &serde_json::Value) {
+    if let Some(fields) = value.as_object() {
+        const ORDER: &[(&str,&str)] = &[("label","Name"),("category","Category"),("command","Executable"),("args","Arguments"),("build","Build"),("chain","Before Run"),("debug","Debug"),("cwd","Working directory"),("env","Environment"),("reveal","Terminal"),("icon","Icon")];
+        let render=|v:&mut ViewBuilder, name:&str,val:&serde_json::Value|{
+            v.divider().text(name, TextStyle::Heading);
+            let pretty = serde_json::to_string_pretty(val).unwrap_or_else(|_| val.to_string());
+            // Avoid exhausting the native node budget on highly nested data.
+            let json = visible(&if pretty.lines().count() > 60 { val.to_string() } else { pretty });
+            for line in json.lines() {
+                let chars: Vec<char> = line.chars().collect();
+                for chunk in chars.chunks(120) { v.text(&chunk.iter().collect::<String>(), TextStyle::Code); }
+            }
+        };
+        for (key,title) in ORDER { if let Some(val)=fields.get(*key){render(v,title,val);} }
+        for (key,val) in fields {if !ORDER.iter().any(|(known,_)|*known==key.as_str()){render(v,&visible(key),val);} }
+    }
+}
+
 impl<T: Entry> Session<T> {
     pub fn new(entries: Vec<T>, importing: bool) -> Self {
         let token = NEXT_SESSION.with(|n| { let next = n.get() + 1; n.set(next); next });
         let selected = vec![false; entries.len()];
-        Self { token, importing, entries, selected, focus: None, include_env: false }
+        let reviewed = vec![false; entries.len()];
+        Self { token, importing, entries, selected, focus: None, reviewed, include_env: false }
     }
     fn id(&self, action: &str) -> String { format!("exchange-{}-{action}", self.token) }
     fn entry(&self, index: usize) -> T {
@@ -133,43 +154,38 @@ impl<T: Entry> Session<T> {
         let count = self.selected.iter().filter(|x| **x).count();
         view.text(if self.importing { "Review import" } else { "Export configurations" }, TextStyle::Heading);
         if self.importing {
-            view.toned_text("Review every command, arguments, cwd, environment and referenced scripts. Import never runs commands. Nothing is selected initially.", TextStyle::Body, Tone::Warning);
+            view.toned_text("Review each entry before selecting it. Check commands, arguments, environment and referenced scripts. Nothing runs on import.", TextStyle::Body, Tone::Warning);
         } else {
-            view.text("Choose entries. JSON is saved in this extension's private work folder. Check arguments and paths for secrets too.", TextStyle::Muted)
+            view.text("Select entries to export. Review commands and paths for secrets.", TextStyle::Muted)
                 .checkbox(&self.id("env"), T::export_sensitive_label(), self.include_env);
             if self.include_env { view.toned_text("Selected sensitive fields will be exported in plaintext. Check arguments and paths for secrets too.", TextStyle::Body, Tone::Warning); }
         }
         view.text(&format!("{count} of {} selected", self.entries.len()), TextStyle::Muted);
         view.scrolling(|v| {
             if let Some(i) = self.focus {
-                v.button(&self.id("back"), "Back to list", None);
+                v.button(&self.id("back"), "Back to list", Some("arrow_left"));
                 let item = self.entry(i);
+                v.text(&visible(item.label()), TextStyle::Heading);
                 let value = serde_json::to_value(&item).expect("serializable entry");
                 let size = serde_json::to_vec(&item).expect("serializable entry").len();
                 if size > MAX_ENTRY {
                     v.toned_text("Entry exceeds 8 KiB. Reduce it before exporting.", TextStyle::Body, Tone::Error);
                 } else {
-                    v.text("Full values (non-ASCII escaped as Unicode code points)", TextStyle::Muted);
-                    // Each field is compact JSON. Split long values without dropping characters.
-                    for (field, value) in value.as_object().expect("entry object") {
-                        v.text(field, TextStyle::Heading);
-                        let json = visible(&value.to_string());
-                        let chars: Vec<char> = json.chars().collect();
-                        for chunk in chars.chunks(120) {
-                            v.text(&chunk.iter().collect::<String>(), TextStyle::Code);
-                        }
-                    }
+                    render_values(v, &value);
                     v.checkbox(&self.id(&format!("choose-{i}")), "Include this entry", self.selected[i]);
                 }
             } else {
                 for (i, item) in self.entries.iter().enumerate() {
                     let label = visible(item.label());
-                    if !self.importing {
-                        v.checkbox(&self.id(&format!("choose-{i}")), &format!("{}. {label}", i+1), self.selected[i]);
-                    }
-                    let mut row = api::list_row(&self.id(&format!("review-{i}")), &label, Some(if self.selected[i] { "Selected · review" } else { "Review" }));
-                    row.selected = self.selected[i];
-                    v.push(api::NodeKind::ListItem(row));
+                    v.nested(true, |r| {
+                        let name: String = if label.chars().count()>24 {format!("{}…",label.chars().take(23).collect::<String>())} else {label.clone()};
+                        if !self.importing || self.reviewed[i] {
+                            r.checkbox(&self.id(&format!("choose-{i}")), &name, self.selected[i]);
+                        } else {
+                            r.push(api::NodeKind::Checkbox(api::CheckboxNode { id:self.id(&format!("choose-{i}")), label:name, checked:false, disabled:true }));
+                        }
+                        r.button(&self.id(&format!("review-{i}")), "Review", None);
+                    });
                 }
             }
         });
@@ -192,10 +208,15 @@ impl<T: Entry> Session<T> {
                 let i = action[7..].parse::<usize>().map_err(|_| "Invalid entry")?;
                 if i >= self.entries.len() { return Err("Unknown entry".into()); }
                 self.focus = Some(i);
+
             },
             (action, ViewEvent::Toggled(value)) if action.starts_with("choose-") => {
                 let i = action[7..].parse::<usize>().map_err(|_| "Invalid entry")?;
-                if self.importing && self.focus != Some(i) { return Err("Review this entry first".into()); }
+                if i>=self.entries.len(){return Err("Unknown entry".into());}
+                if self.importing && !self.reviewed[i] {
+                    if self.focus!=Some(i) || serde_json::to_vec(&self.entry(i)).map_err(|e|e.to_string())?.len()>MAX_ENTRY {return Err("Review this entry first".into());}
+                    if *value { self.reviewed[i]=true; }
+                }
                 *self.selected.get_mut(i).ok_or("Unknown entry")? = *value;
             },
             _ => return Err("Invalid exchange action".into()),

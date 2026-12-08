@@ -109,3 +109,24 @@ pub fn publish(scenario: &Value) -> api::Result<()> {
 }
 pub fn startup() -> api::Result<()> { execute("ping", true) }
 pub fn capabilities() -> api::Result<()> { execute("capabilities", true) }
+
+// Explicit, reviewed cleanup of verified generated revisions only.
+pub fn cleanup_debug() -> api::Result<()> {
+    use std::fs;
+    crate::ui::ensure_no_draft()?;
+    let (_,reply)=call("cleanup-list")?;
+    let labels:Vec<String>=serde_json::from_value(reply["data"]["labels"].clone()).map_err(|e|e.to_string())?;
+    if labels.is_empty(){return api::show_notification(api::NotificationLevel::Info,"No unchanged generated debug scenarios found.");}
+    // List exact revisions; removing all is an explicit choice followed by confirmation.
+    let mut items=vec![api::PickItem{id:"all".into(),label:format!("Remove all {} generated revisions",labels.len()),detail:Some("Only matching, unchanged scenario definitions".into())}];
+    items.extend(labels.iter().enumerate().map(|(i,l)|api::PickItem{id:i.to_string(),label:l.clone(),detail:Some("Remove this generated revision from global debug.json".into())}));
+    let Some(chosen)=api::quick_pick("Clean generated debug: stop debugging and close debug.json first",&items)? else{return Ok(());};
+    let selected=if chosen=="all" {labels} else {vec![labels.get(chosen.parse::<usize>().map_err(|_|"Invalid cleanup selection")?).ok_or("Invalid cleanup selection")?.clone()]};
+    let confirm=[api::PickItem{id:"cancel".into(),label:"Cancel".into(),detail:None},api::PickItem{id:"remove".into(),label:format!("Remove {} generated scenario(s)",selected.len()),detail:if selected.len()==1{Some(selected[0].clone())}else{Some("Remove only the exact revisions listed in the previous picker".into())}}];
+    if api::quick_pick("Remove from global debug.json? Backup retained.",&confirm)?.as_deref()!=Some("remove"){return Ok(());}
+    const PATH:&str="debug-cleanup-request.json";
+    let data=serde_json::to_vec(&selected).map_err(|e|e.to_string())?;
+    fs::write(PATH,data).map_err(|e|e.to_string())?;
+    let result=call("cleanup");let _=fs::remove_file(PATH);let (_,reply)=result?;
+    api::show_notification(api::NotificationLevel::Info,&format!("Removed {} generated scenario(s); backup retained. Native debug history is unchanged.",reply["data"]["removed"]))
+}

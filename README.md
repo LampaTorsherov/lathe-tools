@@ -18,3 +18,5 @@ Merge `examples/keymap.json` into the native keymap (unchanged from probe.3). Gr
 - [Source/API audit](docs/API.md), [historical experiments](docs/HOST_PROBE.md), [handoff](docs/HANDOFF.md)
 
 CI tests and builds six native targets and three WASM crates, checks the packaging, and uploads real resolved lockfiles. Commit those lockfiles from a successful CI run. Read `AGENTS.md` before changing the project.
+
+For the 0.6.0 experimental UI correction and multi-main Go sample, see [Smoke test](docs/SMOKE_TEST.md). Keep `experiment/host-bridge` separate until CI and runtime acceptance. Generated native debug entries can be explicitly cleaned via the runner palette; no automatic native session control.

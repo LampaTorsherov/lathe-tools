@@ -9,7 +9,7 @@ $dest = Join-Path $installed 'lathe-run-configurations'
 if ([IO.Path]::GetFullPath($source).TrimEnd('\') -eq $dest.TrimEnd('\')) { throw 'Run this script from the extracted artifact, not the installed folder.' }
 $manifest = Get-Content -LiteralPath (Join-Path $source 'extension.toml') -Raw
 if ($manifest -notmatch 'version\s*=\s*"0\.6\.0"' -or $manifest -match '\[\[capabilities\]\]') { throw 'Expected unmodified 0.6.0 artifact manifest.' }
-$ops = @('ping','capabilities','guard','panel','debug-picker','publish')
+$ops = @('ping','capabilities','guard','panel','debug-picker','publish','cleanup-list','cleanup')
 $grants = @()
 foreach ($arch in @('x86_64','aarch64')) {
     $rel = "native/windows-$arch/lathe-host-bridge.exe"

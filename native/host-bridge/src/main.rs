@@ -21,6 +21,8 @@ fn dispatch(args: &[String]) -> Result<Value> {
             "hotkeys": cfg!(windows) || cfg!(target_os="macos") || (cfg!(target_os="linux") && std::env::var_os("DISPLAY").is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none()), "publish": true,
             "addressed_debug": false})),
         "publish" => publisher::publish(),
+        "cleanup-list" => publisher::cleanup_list(),
+        "cleanup" => publisher::cleanup(),
         "guard" | "panel" | "debug-picker" => {
             #[cfg(windows)]
             { windows_host::dispatch(op) }

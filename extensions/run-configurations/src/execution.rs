@@ -123,9 +123,6 @@ pub fn debug(p: &Profile) -> api::Result<()> {
             // Check the snapshot after the confirmation; never publish stale data.
             if crate::storage::load()?.get(p.id)? != p { return Err("Profile changed; reopen Debug".into()); }
             crate::host::publish(&scenario)?;
-            // Store a short status message as well as a notification so a manual
-            // fallback can find the exact immutable label.
-            crate::ui::notice(format!("Published. In native Debug Picker select: {label}"));
             let _ = api::show_notification(api::NotificationLevel::Info, &format!("Select this exact scenario in native Debug Picker: {label}"));
             if let Err(e) = crate::host::open_debug() {
                 let _ = api::show_notification(api::NotificationLevel::Warning, &format!("Published {label}. Open native Debug Picker manually (Ctrl+Alt+Shift+F10). {e}"));

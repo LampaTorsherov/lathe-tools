@@ -56,3 +56,10 @@ Initial uncompiled two-extension prototype.
 
 - Compare Native (Toolhelp, no CIM) and Lean (existing .NET interop, no C# compiler) hotkey paths without fixed delay; measure process time, script stages, startup floor and LC acknowledgement.
 - Attempt exact A/B UI Automation row invocation in the native debug picker only on explicit request and strict identity/focus checks. No injected search/Enter. Not a verified native dispatch or release.
+
+### 0.6.0 — second experimental UX correction (after icon fix)
+- Both launchers use one compact exchange row (checkbox + label + Review), with detailed grouped audit. Import checkboxes become enabled only after explicit inclusion in the detail view. Transient errors/results are notifications, not persistent panel banners; storage failure remains an actionable Retry state.
+- Runner New starts a recoverable panel-based template chooser, Go uses inline package/target/output fields and generates a true build/run/debug profile. Explicit Add/Remove controls and full-width inputs avoid the native renderer's row overflow. Before Run explains build gating.
+- Sidebar replaces per-field prompts with actual native text inputs and reviewed save snapshots, preserves original storage and existing task bar. `ui:status` required for notifications.
+- Explicit Clean Generated Debug Scenarios command lists and removes selected unchanged revision-labelled definitions (one or all), with backup, revalidation and retained user entries/comments outside removed objects. Two exact bridge operations added. No automatic cleanup or native debug-history mutation.
+- Add dependency-free multi-main Go fixture and Windows exchange example; see `docs/SMOKE_TEST.md`.

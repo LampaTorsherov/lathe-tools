@@ -42,3 +42,6 @@ Reopened tagged v1.28.0 `crates/lathe_extension_api/src/lathe_extension_api.rs`,
 
 ## 0.6.0 icon correction
 Tagged v1.28.0 `crates/extensions_ui/src/lathe_view_renderer.rs::icon_name` parses the native snake_case `IconName` and silently drops unrecognized values. `crates/icons/src/icons.rs` confirms `arrow_up`, `rotate_cw`, and `tool_hammer`; `upload`, `refresh`, and `hammer` are not enum members. Use the actual host names, including for icon-only buttons.
+
+### 0.6.0 native layout/notification correction
+Tagged `lathe_view_renderer.rs` renders TextInput with `.w_full()` even in a horizontal Row; rows inside Scroll can overflow horizontally. Use vertical full-width input and separate compact labeled controls rather than relying on icon-only sibling visibility. Native CheckboxNode supports disabled and label; independent buttons can share a Row. `lathe_extension_api.rs::show_notification` requires `ui:status` even if an extension does not register a status item. Prompts are dialogs; regular editor fields now use native TextInput and Submitted/InputChanged plus an explicit review snapshot. Host debounce still exists; submit a field before changing structure, review before commit. No new host API assumed. The cleanup bridge operations are new local application code, not host API.

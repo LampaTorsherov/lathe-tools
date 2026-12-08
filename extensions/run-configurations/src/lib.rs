@@ -66,9 +66,10 @@ impl zed::Extension for Runner {
             ("edit-active","Edit Active Profile",edit_active),("new-profile","New Configuration",new_profile),("manage","Manage Configurations",show_panel),
             ("import-file","Import from Active File",ui::import_file),("export","Export Profiles",ui::begin_export),("refresh","Refresh",refresh),
             ("cancel-pending","Cancel Pending Operation",ui::cancel_pending),("open-last-export","Open Last Export (Local Window)",ui::open_last_export),
+            ("cleanup-debug","Clean Generated Debug Scenarios",host::cleanup_debug),
             ("bridge-capabilities","Host Bridge: Capabilities",host::capabilities),("bridge-diagnostics","Host Bridge: Diagnostics",host::report),("bridge-ping","Host Bridge: Benchmark",host::startup),
         ] {api::register_command(id,title,handler).expect("register command");}
-        api::on_surface_event(|event|match event{SurfaceEvent::ViewShown(id) if id==PANEL=>{host::shown();refresh()},SurfaceEvent::ViewHidden(id) if id==PANEL=>{host::hidden();Ok(())},SurfaceEvent::StatusItemClicked=>pick_profile(),_=>Ok(())});
+        api::on_surface_event(|event|match event{SurfaceEvent::ViewShown(id) if id==PANEL=>{host::shown();refresh()},SurfaceEvent::ViewHidden(id) if id==PANEL=>{host::hidden();Ok(())},SurfaceEvent::StatusItemClicked=>match pick_profile(){Ok(())=>Ok(()),Err(e)=>api::show_notification(api::NotificationLevel::Error,&e)},_=>Ok(())});
         api::on_view_event(|view,id,event:&ViewEvent|if view==PANEL{ui::on_event(id,event)}else{Ok(())});
         let _=refresh_status();Self
     }
