@@ -13,3 +13,9 @@ Initial target Lathe v1.28.0, `lathe_extension_api = "=0.2.0-alpha.1"`, `zed_ext
 - `crates/extensions_ui/src/lathe_panels.rs`: all extension tabs on a side share a native dock panel. Default side size 300px, bottom 240px; cannot define arbitrary edge toolbar width or move existing native buttons into extension view.
 
 Official API source: https://github.com/paterschris/lathe/tree/v1.28.0/crates/lathe_extension_api . Source audit decisions for native Sidebar are superseded by user-approved custom-task-only scope. No other API gap has been waived.
+
+## Run Configurations 0.4.0 — additional source verification
+
+Rechecked the tagged v1.28.0 upstream source directly for the new integration. The Rust façade exports `set_status_item(Option<&StatusItem>)`, `StatusItem`, `SurfaceEvent::StatusItemClicked`, `list_row`, and `quick_pick`. `wit/since_v0.2.0/lathe.wit` defines the status record (label, icon, tooltip, tone) and click event. `wasm_host/lathe.rs` checks `UiStatus` before updating the item; status clicks count as user actions. The manifest now includes `ui:status`, and startup tolerates missing grants; ViewShown and Refresh retry. `extensions_ui/src/lathe_ui.rs::spawn_task` chooses the active workspace and default first visible root. There is still no invocation window identifier or task completion handle. No new host APIs beyond these audited primitives are assumed.
+
+Quick Pick only selects a stored profile; it does not launch a task after a potentially long-lived dialog. The model never reads `extension_settings_json`, so project settings cannot leak into a global selector. Run uses a distinct explicit action and refuses stale active IDs from panel buttons. Cross-window routing remains a host limitation, not a solved per-workspace isolation mechanism.

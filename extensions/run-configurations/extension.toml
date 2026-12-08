@@ -1,8 +1,8 @@
 id = "lathe-run-configurations"
-name = "Run Configurations (prototype)"
-version = "0.2.0"
+name = "Run Configurations"
+version = "0.4.0"
 schema_version = 1
 authors = []
-description = "Explicit terminal-based run and test profiles; native debugging remains in Lathe."
+description = "Persistent client-global run profiles with a native selector, editor and task launch."
 requires = ["lathe"]
-lathe_capabilities = ["ui:views", "tasks:spawn", "ui:prompt"]
+lathe_capabilities = ["ui:views", "tasks:spawn", "ui:prompt", "ui:status"]

@@ -1,5 +1,7 @@
 # Development handoff — 2026-12-08
 
+**Latest continuation: see the final section (0.4.0).** Earlier state and recommendations are retained as historical evidence, not the current implementation status.
+
 ## Read this first
 
 Repository: https://github.com/LampaTorsherov/lathe-tools . User owns/maintains it. Start from the actual current revision, not an earlier generated ZIP or chat claims. If the repository cannot be read, request a current source ZIP or the relevant files. Read `AGENTS.md`, `docs/REQUIREMENTS.md`, `docs/API.md`, `docs/API_AUDIT.md`, `docs/STATUS.md`, `docs/SMOKE_TEST.md`, and this handoff. Latest user decisions supersede older audit design recommendations. Keep these records synchronized with code. User wants ChatGPT to maintain the Rust code, tests, architecture, build pipeline and docs on request across chats; no background-maintenance promise. User does not want to learn Rust or maintain editor internals. Communicate in Russian, practical/direct; code and project docs in English. Avoid unnecessary bureaucracy.
@@ -46,3 +48,10 @@ User requests proper GitHub Actions artifacts ready to copy into `extensions/ins
 4. Polish Sidebar UX and confirm task execution/persistence/styles. Then SSH/multi-window smoke tests for both runner and TODO as supported.
 
 This handoff records observations and remaining work, not a production release or claims that all features passed. On new chat start from the current repository and user requirements, not stale generated code. Update `docs/STATUS.md` and `CHANGELOG.md` with actual outcomes.
+
+## Continuation update — 0.4.0 source implementation
+
+- Actual base supplied in `lathe-tools.zip`: clean `2ebe92f`. The public Actions run [48144076717](https://github.com/LampaTorsherov/lathe-tools/actions/runs/48144076717) independently confirms success and seven artifacts; no new CI execution for subsequent changes. Existing packaging workflow is retained. Cargo.lock files were not in the archive and have not been fabricated; obtain resolved lockfiles from CI.
+- Run Configurations source advanced to 0.4.0; see its README, STATUS and SMOKE_TEST. New client-global model/active ID, private JSON, status Quick Pick, native panel with prompt editor, CRUD/clone, category filters and explicit Run. No project settings import; old example retired. Selection does not launch. No native window identity, so host active-workspace routing remains a limitation. Draft and selection are shared across windows. No fork/debug simulation.
+- Reopened the tagged upstream API and host sources for `StatusItem`, `set_status_item`, `StatusItemClicked`, `ui:status`, native picker and active workspace task routing. No dependency changes.
+- New code is uncompiled: no Rust locally and rustup host DNS failure. Next: push source update, verify its own CI, obtain actual lockfiles, install new runner artifact and run smoke tests. Then replace TODO terminal prototype with captured local index, after verifying actual Todo Tree CLI flags/schema. Sidebar polishing and remote/multi-window tests remain pending. This update supersedes earlier statements in this handoff that the runner GUI is unimplemented or that the packaging workflow is pending.
