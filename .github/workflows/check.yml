@@ -1,10 +1,13 @@
 name: Extension checks
+
 on:
   push:
   pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -17,13 +20,88 @@ jobs:
         working-directory: extensions/${{ matrix.extension }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal --target wasm32-wasip2
-      - run: cargo +stable test
-      - run: cargo +stable build --release --target wasm32-wasip2
-      - uses: actions/upload-artifact@v4
+      - name: Install Rust and WASM target
+        run: rustup toolchain install stable --profile minimal --target wasm32-wasip2
+      - name: Test
+        shell: bash
+        run: |
+          args=()
+          if [[ -f Cargo.lock ]]; then args+=(--locked); fi
+          cargo +stable test "${args[@]}"
+      - name: Build WASM
+        run: cargo +stable build --locked --release --target wasm32-wasip2
+      - name: Package installed directory
+        shell: bash
+        env:
+          EXTENSION: ${{ matrix.extension }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import shutil
+          import tomllib
+          from pathlib import Path
+
+          manifest = Path('extension.toml')
+          extension = tomllib.loads(manifest.read_text(encoding='utf-8'))
+          package = tomllib.loads(Path('Cargo.toml').read_text(encoding='utf-8'))
+          extension_id = 'lathe-' + os.environ['EXTENSION']
+          assert extension['id'] == extension_id, extension
+          assert package['package']['name'] == extension_id, package
+          assert package['package']['version'] == extension['version'], 'Version mismatch'
+          lib_name = package.get('lib', {}).get('name', extension_id.replace('-', '_'))
+          binary = Path('target/wasm32-wasip2/release') / (lib_name + '.wasm')
+          with binary.open('rb') as f:
+              assert f.read(4) == b'\x00asm', f'Not a WASM binary: {binary}'
+          destination = Path(os.environ['RUNNER_TEMP']) / 'installed' / extension_id
+          destination.mkdir(parents=True, exist_ok=True)
+          shutil.copyfile(manifest, destination / 'extension.toml')
+          shutil.copyfile(binary, destination / 'extension.wasm')
+          print(f'Packaged {extension_id} {extension["version"]}')
+          PY
+      - name: Upload install-ready extension
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.extension }}-build-output
-          path: |
-            extensions/${{ matrix.extension }}/Cargo.lock
-            extensions/${{ matrix.extension }}/target/wasm32-wasip2/release/*.wasm
+          name: extension-installed-${{ matrix.extension }}
+          path: ${{ runner.temp }}/installed/
           if-no-files-found: error
+          overwrite: true
+      - name: Upload resolved Cargo lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock-${{ matrix.extension }}
+          path: extensions/${{ matrix.extension }}/Cargo.lock
+          if-no-files-found: error
+          overwrite: true
+
+  package:
+    name: Bundle all extensions
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: extension-installed-*
+          path: installed
+          merge-multiple: true
+      - name: Verify install layout
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path('installed')
+          ids = {'lathe-todo', 'lathe-sidebar', 'lathe-run-configurations'}
+          assert {p.name for p in root.iterdir()} == ids
+          for extension_id in sorted(ids):
+              directory = root / extension_id
+              assert {p.name for p in directory.iterdir()} == {'extension.toml', 'extension.wasm'}
+              assert (directory / 'extension.toml').stat().st_size > 0
+              with (directory / 'extension.wasm').open('rb') as f:
+                  assert f.read(4) == b'\x00asm'
+          print('All three install directories verified')
+          PY
+      - name: Upload complete installed bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: lathe-tools-installed
+          path: installed/
+          if-no-files-found: error
+          overwrite: true
