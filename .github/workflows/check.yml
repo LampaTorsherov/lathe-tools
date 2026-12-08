@@ -47,7 +47,7 @@ jobs:
           from pathlib import Path
           exe = Path('target/${{ matrix.target }}/release/${{ matrix.binary }}').resolve()
           result = json.loads(subprocess.check_output([str(exe), 'ping']))
-          assert result['protocol'] == 1 and result['ok'] and result['version'] == '0.5.2-probe.3', result
+          assert result['protocol'] == 1 and result['ok'] and result['version'] == '0.6.0', result
           result = json.loads(subprocess.check_output([str(exe), 'capabilities']))
           assert result['data']['addressed_debug'] is False, result
           print(result)
@@ -140,7 +140,7 @@ jobs:
                   target.parent.mkdir(parents=True, exist_ok=True)
                   shutil.copyfile(source, target)
                   assert target.stat().st_size > 0
-              for script in ('install-probe3.ps1', 'install-probe3.sh'):
+              for script in ('install.ps1', 'install.sh'):
                   shutil.copyfile(Path('../../scripts') / script, destination / script)
           print(f'Packaged {extension_id} {extension["version"]}')
           PY
@@ -180,7 +180,7 @@ jobs:
               directory = root / extension_id
               expected = {'extension.toml', 'extension.wasm'}
               if extension_id == 'lathe-run-configurations':
-                  expected |= {'native', 'install-probe3.ps1', 'install-probe3.sh'}
+                  expected |= {'native', 'install.ps1', 'install.sh'}
                   native = directory / 'native'
                   platforms = {'windows-x86_64', 'windows-aarch64', 'linux-x86_64', 'linux-aarch64', 'macos-x86_64', 'macos-aarch64'}
                   assert {p.name for p in native.iterdir()} == platforms

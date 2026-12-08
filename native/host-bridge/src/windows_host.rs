@@ -1,7 +1,7 @@
 //! All Win32/COM unsafe calls live in this backend. No focus stealing or arbitrary input.
-use crate::{Result, publisher};
+use crate::Result;
 use serde_json::{Value, json};
-use std::{mem::{size_of, zeroed}, time::{Duration, Instant}};
+use std::{mem::{size_of, zeroed}, time::Instant};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, BOOL},
     System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS},
@@ -68,7 +68,7 @@ fn input(vk: u16, up: bool) -> INPUT {
 fn send_chord(pid: u32, hwnd: HWND, key: u16) -> Result<()> {
     let keys = [VK_CONTROL, VK_MENU, VK_SHIFT, key];
     for k in [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_F9, VK_F10] {
-        if unsafe { GetAsyncKeyState(i32::from(k)) } < 0 { return Err("A modifier or probe key is physically held; no input sent".into()); }
+        if unsafe { GetAsyncKeyState(i32::from(k)) } < 0 { return Err("A modifier or bridge key is physically held; no input sent".into()); }
     }
     let events: Vec<_> = keys.iter().map(|&k| input(k, false)).chain(keys.iter().rev().map(|&k| input(k, true))).collect();
     if guarded_window(pid)? != hwnd || unsafe { GetForegroundWindow() } != hwnd { return Err("Foreground changed; no input sent".into()); }
@@ -96,57 +96,6 @@ pub fn dispatch(op: &str) -> Result<Value> {
             send_chord(pid, hwnd, if op == "panel" { VK_F9 } else { VK_F10 })?;
             Ok(json!({"guard_us":guard_us,"send_us":before.elapsed().as_micros() as u64,"submitted":true}))
         }
-        "inspect-picker" => {
-            // Diagnostic only. No UIA invocation, no typing, no Enter. Bound total wall time
-            // even if a provider blocks; never use this path for normal hotkeys.
-            std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(5)); std::process::exit(2); });
-            send_chord(pid, hwnd, VK_F10)?;
-            std::thread::sleep(Duration::from_millis(250));
-            if guarded_window(pid)? != hwnd { return Err("Window changed before UIA inspection".into()); }
-            let nodes = inspect(hwnd, pid)?;
-            if guarded_window(pid)? != hwnd { return Err("Window changed during UIA inspection".into()); }
-            Ok(json!({"guard_us":guard_us,"nodes":nodes}))
-        }
-        "publish-probe" => publisher::publish(),
         _ => Err("Unsupported operation".into()),
     }
-}
-
-fn inspect(hwnd: HWND, pid: u32) -> Result<Vec<Value>> {
-    use windows::Win32::{Foundation::HWND as ComHwnd,
-        System::Com::{CoInitializeEx, CoUninitialize, CoCreateInstance, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
-        UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker}};
-    struct Apartment;
-    impl Drop for Apartment { fn drop(&mut self) { unsafe { CoUninitialize(); } } }
-    fn err(e: windows::core::Error) -> String { e.to_string() }
-    fn walk(walker: &IUIAutomationTreeWalker, node: IUIAutomationElement, depth: usize, pid: u32, out: &mut Vec<Value>) {
-        if depth > 24 || out.len() >= 512 { return; }
-        // Read metadata only; never ValuePattern or document contents. Names can still be sensitive.
-        let p = unsafe { node.CurrentProcessId() }.unwrap_or_default() as u32;
-        if p != pid { return; }
-        let password = unsafe { node.CurrentIsPassword() }.map(|x| x.as_bool()).unwrap_or(true);
-        let name = if password { String::new() } else { unsafe { node.CurrentName() }.map(|x| x.to_string().chars().take(240).collect::<String>()).unwrap_or_default() };
-        let help = if password { String::new() } else { unsafe { node.CurrentHelpText() }.map(|x| x.to_string().chars().take(240).collect::<String>()).unwrap_or_default() };
-        let class = unsafe { node.CurrentClassName() }.map(|x| x.to_string().chars().take(120).collect::<String>()).unwrap_or_default();
-        let id = unsafe { node.CurrentAutomationId() }.map(|x| x.to_string().chars().take(120).collect::<String>()).unwrap_or_default();
-        let control = unsafe { node.CurrentControlType() }.map(|x| x.0).unwrap_or_default();
-        let focused = unsafe { node.CurrentHasKeyboardFocus() }.map(|x| x.as_bool()).unwrap_or(false);
-        let enabled = unsafe { node.CurrentIsEnabled() }.map(|x| x.as_bool()).unwrap_or(false);
-        let offscreen = unsafe { node.CurrentIsOffscreen() }.map(|x| x.as_bool()).unwrap_or(false);
-        out.push(json!({"depth":depth,"name":name,"automation_id":id,"help":help,"class":class,"control_type":control,"focused":focused,"enabled":enabled,"offscreen":offscreen}));
-        let mut next = unsafe { walker.GetFirstChildElement(&node) }.ok();
-        while let Some(child) = next {
-            if out.len() >= 512 { break; }
-            walk(walker, child.clone(), depth+1, pid, out);
-            next = unsafe { walker.GetNextSiblingElement(&child) }.ok();
-        }
-    }
-    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }.map_err(err)?;
-    let _apartment = Apartment;
-    let automation: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.map_err(err)?;
-    let root = unsafe { automation.ElementFromHandle(ComHwnd(hwnd)) }.map_err(err)?;
-    let walker = unsafe { automation.RawViewWalker() }.map_err(err)?;
-    let mut nodes = Vec::new();
-    walk(&walker, root, 0, pid, &mut nodes);
-    Ok(nodes)
 }

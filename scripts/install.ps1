@@ -8,8 +8,8 @@ $installed = Join-Path $root 'installed'
 $dest = Join-Path $installed 'lathe-run-configurations'
 if ([IO.Path]::GetFullPath($source).TrimEnd('\') -eq $dest.TrimEnd('\')) { throw 'Run this script from the extracted artifact, not the installed folder.' }
 $manifest = Get-Content -LiteralPath (Join-Path $source 'extension.toml') -Raw
-if ($manifest -notmatch 'version\s*=\s*"0\.5\.2-probe\.3"' -or $manifest -match '\[\[capabilities\]\]') { throw 'Expected unmodified probe.3 artifact manifest.' }
-$ops = @('ping','capabilities','guard','panel','debug-picker','inspect-picker','publish-probe')
+if ($manifest -notmatch 'version\s*=\s*"0\.6\.0"' -or $manifest -match '\[\[capabilities\]\]') { throw 'Expected unmodified 0.6.0 artifact manifest.' }
+$ops = @('ping','capabilities','guard','panel','debug-picker','publish')
 $grants = @()
 foreach ($arch in @('x86_64','aarch64')) {
     $rel = "native/windows-$arch/lathe-host-bridge.exe"
@@ -24,16 +24,16 @@ foreach ($arch in @('x86_64','aarch64')) {
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 New-Item -ItemType Directory -Force -Path $installed | Out-Null
 $stamp = [Guid]::NewGuid().ToString('N')
-$stage = Join-Path $root "probe3-stage-$stamp"
-$backup = Join-Path $root "probe3-previous-$stamp"
+$stage = Join-Path $root "host-bridge-stage-$stamp"
+$backup = Join-Path $root "host-bridge-previous-$stamp"
 try {
     Copy-Item -LiteralPath $source -Destination $stage -Recurse
     [IO.File]::WriteAllText((Join-Path $stage 'extension.toml'), $manifest, $utf8)
-    [IO.File]::WriteAllText((Join-Path $stage 'probe3-grants.json'), (ConvertTo-Json -InputObject $grants -Depth 4), $utf8)
+    [IO.File]::WriteAllText((Join-Path $stage 'host-bridge-grants.json'), (ConvertTo-Json -InputObject $grants -Depth 4), $utf8)
     if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination $backup }
     try { Move-Item -LiteralPath $stage -Destination $dest }
     catch { if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $dest }; throw }
 } finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force } }
 Write-Host "Installed $dest"
 if (Test-Path -LiteralPath $backup) { Write-Host "Previous extension retained: $backup" }
-Write-Host "Work directory untouched. If process grants are restricted, merge entries from $dest\probe3-grants.json into granted_extension_capabilities in user settings. Do not replace unrelated grants."
+Write-Host "Work directory untouched. If process grants are restricted, merge entries from $dest\host-bridge-grants.json into granted_extension_capabilities in user settings. Do not replace unrelated grants."

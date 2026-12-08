@@ -1,0 +1,26 @@
+{
+  "schema": 2,
+  "profiles": [
+    {
+      "label": "Windows Build / Run / Debug test",
+      "category": "Test",
+      "command": "cmd.exe",
+      "args": ["/C", "echo LATHE_RUN_060"],
+      "cwd": null,
+      "env": {},
+      "reveal": "always",
+      "build": {"command": "cmd.exe", "args": ["/C", "echo LATHE_BUILD_060"]},
+      "debug": {"adapter": "CodeLLDB", "request": "launch", "program": "C:/Windows/System32/cmd.exe", "args": ["/C", "echo LATHE_DEBUG_060"], "before_launch": true},
+      "chain": "separate"
+    },
+    {
+      "label": "Windows Build & Run chain",
+      "category": "Test",
+      "command": "cmd.exe",
+      "args": ["/C", "echo LATHE_CHAIN_RUN"],
+      "build": {"command": "cmd.exe", "args": ["/C", "echo LATHE_CHAIN_BUILD"]},
+      "chain": "windows",
+      "reveal": "always"
+    }
+  ]
+}

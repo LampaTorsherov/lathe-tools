@@ -37,3 +37,7 @@ User verified runner 0.4.0 on Windows and explicitly abandoned automatic project
 
 ## Host bridge clarification (probe.3)
 User explicitly authorizes bundled Rust native sidecars for host integration after PowerShell latency and UIA experiments. Supersedes no-shipped-binary rule for this narrow optional client-local component. No separate install, daemon, fork, generic exec, arbitrary file writes or automatic actions. Unsafe FFI only in isolated native OS backend, not WASM. Native config publishing is explicit and must preserve user data; probe.3 only appends fixed test C with backup to the existing default global debug.json. Source implementation is not proof of platform/runtime success. See updated REQUIREMENTS, HOST_PROBE and STATUS.
+
+## Current release override: 0.6.0
+
+Use the current requirements, status and acceptance sections, not historical probe installation instructions. Bundled one-shot native Rust host bridge explicitly approved by user. No client shell hotkey path, no blind Enter, no automatic project access, no universal native exec/FS. Preserve 0.5.1 storage reading and audited exchange. Native debug selection manual until a machine-verifiable dispatch API exists. Update docs with observed tests only; 0.6.0 source not built here. User is not responsible for Rust or IDE implementation. TODO remains next after runner/sidebar stabilization.

@@ -1,8 +1,8 @@
-//! Probe-only additive publication of one fixed scenario. Preserve existing JSONC bytes.
+//! Additive immutable debug scenario publication. Preserve existing JSONC bytes.
 use crate::Result;
 use serde_json::{Value, json};
 
-const LABEL: &str = "LatheProbe-C-93E4";
+
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
 // Mask comments and trailing commas with spaces without changing offsets. Strings
@@ -62,14 +62,16 @@ fn append(input: &str, scenario: &Value) -> Result<Option<String>> {
     let (clean, end, trailing) = normalize(input)?;
     let old: Vec<Value> = serde_json::from_str(&clean).map_err(|e| format!("Unsupported or invalid debug.json: {e}"))?;
     if old.iter().any(|v| !v.is_object()) { return Err("Expected an array of scenario objects".into()); }
-    let matches: Vec<_> = old.iter().filter(|v| v.get("label").and_then(Value::as_str) == Some(LABEL)).collect();
+    let label = scenario.get("label").and_then(Value::as_str).ok_or("Missing scenario label")?;
+    let matches: Vec<_> = old.iter().filter(|v| v.get("label").and_then(Value::as_str) == Some(label)).collect();
     if !matches.is_empty() {
         if matches.len() == 1 && matches[0] == scenario { return Ok(None); }
-        return Err("Probe label already exists with different content or duplicates; refusing overwrite".into());
+        return Err("Scenario label already exists with different content or duplicates; refusing overwrite".into());
     }
     let entry = serde_json::to_string_pretty(scenario).map_err(|e| e.to_string())?;
     let sep = if old.is_empty() || trailing { "" } else { ",\n" };
     let updated = format!("{}\n{sep}{entry}\n{}", &input[..end], &input[end..]);
+    if updated.len() > MAX_BYTES { return Err("Resulting debug.json exceeds size limit".into()); }
     let (check, _, _) = normalize(&updated)?;
     let actual: Vec<Value> = serde_json::from_str(&check).map_err(|e| e.to_string())?;
     let mut expected = old; expected.push(scenario.clone());
@@ -77,34 +79,61 @@ fn append(input: &str, scenario: &Value) -> Result<Option<String>> {
     Ok(Some(updated))
 }
 
-#[cfg(windows)]
-pub fn publish() -> Result<Value> {
-    use std::{fs::{self, OpenOptions}, io::{Read, Write}, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
-    let path = PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA unavailable")?).join("Lathe").join("debug.json");
-    // Only the standard, existing global file. Never infer a project file or custom data directory.
-    if !path.is_absolute() { return Err("APPDATA is not absolute".into()); }
-    let metadata = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !metadata.file_type().is_file() { return Err("Global debug.json is not a regular file".into()); }
-    let read = || -> Result<String> {
-        let file = fs::File::open(&path).map_err(|e| e.to_string())?;
-        let mut s = String::new();
-        file.take(MAX_BYTES as u64 + 1).read_to_string(&mut s).map_err(|e| e.to_string())?;
-        if s.len() > MAX_BYTES { return Err("debug.json too large".into()); }
-        Ok(s)
+// The request and target are fixed locations. Resolve the real default Lathe
+// data directory, not arbitrary paths supplied by the request or CLI.
+fn roots() -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+    use std::{path::PathBuf, env};
+    let path = |name: &str| env::var_os(name).filter(|s| !s.is_empty()).map(PathBuf::from).ok_or_else(|| format!("{name} unavailable"));
+    #[cfg(windows)] let (data, config) = (path("LOCALAPPDATA")?.join("Lathe"), path("APPDATA")?.join("Lathe"));
+    #[cfg(target_os="linux")] let (data, config) = {
+        let home = path("HOME")?;
+        let data = if let Ok(p)=path("FLATPAK_XDG_DATA_HOME") { p.join("lathe") } else { path("XDG_DATA_HOME").ok().filter(|p|p.is_absolute()).unwrap_or_else(||home.join(".local/share")).join("lathe-data") };
+        let config = path("FLATPAK_XDG_CONFIG_HOME").or_else(|_|path("XDG_CONFIG_HOME")).ok().filter(|p|p.is_absolute()).unwrap_or_else(||home.join(".config")).join("lathe");
+        (data,config)
     };
-    let original = read()?;
-    let cmd = PathBuf::from(std::env::var_os("SystemRoot").ok_or("SystemRoot unavailable")?).join("System32").join("cmd.exe");
-    if !cmd.is_absolute() || !cmd.is_file() { return Err("System cmd.exe unavailable".into()); }
-    let scenario = json!({"label":LABEL,"adapter":"CodeLLDB","request":"launch",
-        "program":cmd.to_string_lossy().replace('\\', "/"),"args":["/C","echo LATHE_PROBE_C"],
-        "build":{"command":"cmd.exe","args":["/C","echo LATHE_BUILD_C"]}});
+    #[cfg(target_os="macos")] let (data,config) = {let home=path("HOME")?;(home.join("Library/Application Support/Lathe"),home.join(".config/lathe"))};
+    if !data.is_absolute() || !config.is_absolute() { return Err("Lathe standard paths are not absolute".into()); }
+    Ok((data.join("extensions"),config))
+}
+fn read_limited(path: &std::path::Path, max: usize) -> Result<String> {
+    use std::{fs,io::Read};
+    if !fs::symlink_metadata(path).map_err(|e|format!("{}: {e}",path.display()))?.file_type().is_file() { return Err("Expected a regular file, not a symlink".into()); }
+    let f=fs::File::open(path).map_err(|e|e.to_string())?;
+    let mut s=String::new();f.take(max as u64+1).read_to_string(&mut s).map_err(|e|e.to_string())?;
+    if s.len()>max { return Err("File exceeds size limit".into()); }
+    Ok(s)
+}
+fn staged_scenario(text:&str)->Result<Value>{
+    let v:Value=serde_json::from_str(text).map_err(|e|e.to_string())?;
+    let label=v.get("label").and_then(Value::as_str).ok_or("Missing label")?;
+    if !label.starts_with("LT-") || label.chars().count()>128 || label.chars().any(char::is_control) { return Err("Invalid managed scenario identity".into()); }
+    if v.get("adapter").and_then(Value::as_str).is_none_or(|a|a.trim().is_empty()) || !matches!(v.get("request").and_then(Value::as_str),Some("launch"|"attach")) { return Err("Invalid adapter or request".into()); }
+    Ok(v)
+}
+pub fn publish() -> Result<Value> {
+    use std::{fs::{self, OpenOptions}, io::Write, time::{SystemTime, UNIX_EPOCH}};
+    let (root,config)=roots()?;
+    let exe=std::env::current_exe().map_err(|e|e.to_string())?;
+    let installed=root.join("installed/lathe-run-configurations/native");
+    let installed=fs::canonicalize(installed).map_err(|e|format!("Expected standard installation: {e}"))?;
+    let exe=fs::canonicalize(exe).map_err(|e|e.to_string())?;
+    if exe.parent().and_then(|p|p.parent())!=Some(installed.as_path()) { return Err("Nonstandard Lathe data directory; export and merge manually".into()); }
+    let request=root.join("work/lathe-run-configurations/debug-publish-request.json");
+    let scenario=staged_scenario(&read_limited(&request,32768)?)?;
+    let label=scenario["label"].as_str().ok_or("Missing label")?;
+    // Existing global file only. Native Open Debug Tasks can create it.
+    let path=config.join("debug.json");
+    let metadata=fs::symlink_metadata(&path).map_err(|e|format!("{}: {e}; open global debug.json using native Open Debug Tasks first",path.display()))?;
+    if !metadata.file_type().is_file(){return Err("Global debug.json is not a regular file".into());}
+    let read=||read_limited(&path,MAX_BYTES);
+    let original=read()?;
     let Some(updated) = append(&original, &scenario)? else {
-        return Ok(json!({"path":path,"label":LABEL,"changed":false}));
+        return Ok(json!({"path":path,"label":label,"changed":false}));
     };
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
     let suffix = format!("{}.{}", std::process::id(), stamp);
-    let backup = path.with_file_name(format!("debug.json.lathe-probe3-{suffix}.bak"));
-    let temp = path.with_file_name(format!("debug.json.lathe-probe3-{suffix}.tmp"));
+    let backup = path.with_file_name(format!("debug.json.lathe-tools-{suffix}.bak"));
+    let temp = path.with_file_name(format!("debug.json.lathe-tools-{suffix}.tmp"));
     fn write_new(path: &std::path::Path, contents: &str, permissions: fs::Permissions) -> Result<()> {
         let mut f = OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| e.to_string())?;
         f.set_permissions(permissions).map_err(|e| e.to_string())?;
@@ -120,13 +149,13 @@ pub fn publish() -> Result<Value> {
     })();
     if replace.is_err() { let _ = fs::remove_file(&temp); }
     replace?;
-    Ok(json!({"path":path,"backup":backup,"label":LABEL,"changed":true}))
+    Ok(json!({"path":path,"backup":backup,"label":label,"changed":true}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn scenario() -> Value { json!({"label": LABEL, "program": "test"}) }
+    fn scenario() -> Value { json!({"label": "LT-1-test", "program": "test"}) }
     #[test]
     fn preserves_jsonc_and_existing_values() {
         let src = "[ // keep this\n {\"label\":\"A\",\"program\":\"http://a/*b*/\",}, // trailing\n] // eof\n";
@@ -144,7 +173,7 @@ mod tests {
     }
     #[test]
     fn rejects_conflicts_and_malformed() {
-        assert!(append(&format!("[{{\"label\":\"{LABEL}\"}}]"), &scenario()).is_err());
+        assert!(append(&"[{\"label\":\"LT-1-test\"}]".to_string(), &scenario()).is_err());
         for input in ["[", "[, ]", "[/*", "[3]", "[{},,]", "{}"] { assert!(append(input, &scenario()).is_err(), "{input}"); }
     }
 }

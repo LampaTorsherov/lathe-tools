@@ -37,12 +37,58 @@ impl Reveal {
     }
 }
 
+/// Build and debug are independent of the legacy run command. Common cwd/env
+/// are shared by all phases. Empty command means no Run capability.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildSpec {
+    pub command: String,
+    #[serde(default)] pub args: Vec<String>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Chain {
+    #[default] Separate,
+    Posix,
+    Windows,
+}
+impl Chain {
+    pub const OPTIONS: &[(&str, &str)] = &[("separate", "Run directly (build separately)"), ("posix", "Build then run (POSIX sh)"), ("windows", "Build then run (Windows PowerShell)")];
+    pub fn key(self) -> &'static str { match self { Self::Separate => "separate", Self::Posix => "posix", Self::Windows => "windows" } }
+    pub fn parse(s: &str) -> Result<Self,String> { match s { "separate" => Ok(Self::Separate), "posix" => Ok(Self::Posix), "windows" => Ok(Self::Windows), _ => Err("Unknown build/run strategy".into()) } }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DebugSpec {
+    pub adapter: String,
+    pub request: String,
+    #[serde(default)] pub program: String,
+    #[serde(default)] pub args: Vec<String>,
+    #[serde(default)] pub mode: String,
+    #[serde(default)] pub options: BTreeMap<String, serde_json::Value>,
+    #[serde(default)] pub before_launch: bool,
+}
+impl Default for DebugSpec {
+    fn default() -> Self { Self { adapter: String::new(), request: "launch".into(), program: String::new(), args: vec![], mode: String::new(), options: BTreeMap::new(), before_launch: false } }
+}
+impl DebugSpec {
+    pub fn reserved(key: &str) -> bool { matches!(key, "label" | "adapter" | "request" | "program" | "args" | "cwd" | "env" | "mode" | "build") }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.adapter.trim().is_empty() || self.adapter.chars().any(char::is_control) { return Err("Debug adapter is required".into()); }
+        if !matches!(self.request.as_str(), "launch" | "attach") { return Err("Invalid debug request".into()); }
+        if self.program.contains('\0') || self.mode.contains('\0') || self.args.iter().any(|a| a.contains('\0')) { return Err("NUL in debug parameters".into()); }
+        if self.options.keys().any(|k| k.trim().is_empty() || k.chars().any(char::is_control) || Self::reserved(k)) { return Err("Invalid or reserved adapter option".into()); }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub id: u64,
     pub label: String,
     pub category: String,
+    #[serde(default)]
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -52,7 +98,11 @@ pub struct Profile {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub reveal: Reveal,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub build: Option<BuildSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub debug: Option<DebugSpec>,
+    #[serde(default, skip_serializing_if = "is_separate")] pub chain: Chain,
 }
+pub fn is_separate(c: &Chain) -> bool { *c == Chain::Separate }
 
 impl Profile {
     pub fn blank() -> Self {
@@ -65,6 +115,7 @@ impl Profile {
             cwd: None,
             env: BTreeMap::new(),
             reveal: Reveal::default(),
+            build: None, debug: None, chain: Chain::Separate,
         }
     }
 
@@ -77,13 +128,20 @@ impl Profile {
         {
             return Err("Name must contain 1–80 printable characters".into());
         }
-        if self.category.trim().is_empty() || self.category.chars().count() > 40
+        if self.category.chars().count() > 40
             || self.category.chars().any(char::is_control)
         {
-            return Err("Category must contain 1–40 printable characters".into());
+            return Err("Category must contain at most 40 printable characters".into());
         }
-        if self.command.trim().is_empty() {
-            return Err("Executable is required".into());
+        if !self.can_run() && self.build.is_none() && self.debug.is_none() { return Err("Configure at least one of Run, Build or Debug".into()); }
+        if !self.can_run() && (!self.args.is_empty() || self.chain != Chain::Separate) { return Err("Run arguments or strategy without an executable".into()); }
+        if self.chain != Chain::Separate && self.build.is_none() { return Err("Build & Run requires a build command".into()); }
+        if let Some(b) = &self.build {
+            if b.command.trim().is_empty() || b.command.contains('\0') || b.args.iter().any(|a| a.contains('\0')) { return Err("Invalid build executable or arguments".into()); }
+        }
+        if let Some(d) = &self.debug {
+            d.validate()?;
+            if d.before_launch && (self.build.is_none() || d.request != "launch") { return Err("Before launch requires Build and a launch request".into()); }
         }
         if self.cwd.as_ref().is_some_and(|s| s.trim().is_empty()) {
             return Err("Working directory must be omitted or nonempty".into());
@@ -99,6 +157,8 @@ impl Profile {
         }
         Ok(())
     }
+
+    pub fn can_run(&self) -> bool { !self.command.trim().is_empty() }
 
     pub fn terminal_label(&self) -> String {
         format!("[{}] {}", self.id, self.label)
@@ -122,7 +182,7 @@ impl Default for Store {
 
 impl Store {
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != 1 || self.next_id == 0 {
+        if !matches!(self.schema, 1 | 2) || self.next_id == 0 {
             return Err("Unsupported or invalid profile store".into());
         }
         if self.profiles.len() > MAX_PROFILES {
@@ -156,10 +216,12 @@ impl Store {
     }
 
     pub fn save_profile(&mut self, mut profile: Profile, existing: Option<u64>) -> Result<u64, String> {
+        let new_schema = profile.build.is_some() || profile.debug.is_some() || profile.chain != Chain::Separate || profile.category.is_empty();
         if let Some(id) = existing {
             profile.id = id;
             profile.validate()?;
             let index = self.profiles.iter().position(|p| p.id == id).ok_or("Profile no longer exists")?;
+            if new_schema { self.schema = 2; }
             self.profiles[index] = profile;
             return Ok(id);
         }
@@ -171,6 +233,7 @@ impl Store {
         let next = self.next_id.checked_add(1).ok_or("Profile ID exhausted")?;
         let id = profile.id;
         self.next_id = next;
+        if new_schema { self.schema = 2; }
         self.profiles.push(profile);
         self.active = Some(id);
         Ok(id)
@@ -208,6 +271,13 @@ mod tests {
         p
     }
 
+    #[test]
+    fn v1_migrates_without_changing_existing_ids() {
+        let old=r#"{"schema":1,"next_id":8,"active":7,"profiles":[{"id":7,"label":"old","category":"Test","command":"cmd.exe","args":["/C","echo old"]}]}"#;
+        let mut s=parse_store(old).unwrap();assert_eq!(s.active().unwrap().id,7);assert!(s.active().unwrap().debug.is_none());
+        let mut p=s.active().unwrap().clone();p.build=Some(BuildSpec{command:"build".into(),args:vec![]});
+        p.chain=Chain::Posix;s.save_profile(p,Some(7)).unwrap();assert_eq!(s.schema,2);assert_eq!(s.next_id,8);assert_eq!(s.active,Some(7));assert_eq!(parse_store(&serde_json::to_string(&s).unwrap()).unwrap(),s);
+    }
     #[test]
     fn empty_by_default() {
         let s = Store::default();

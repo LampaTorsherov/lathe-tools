@@ -2,6 +2,10 @@
 mod publisher;
 #[cfg(windows)]
 mod windows_host;
+#[cfg(target_os="linux")]
+mod linux_host;
+#[cfg(target_os="macos")]
+mod macos_host;
 
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -14,13 +18,18 @@ fn dispatch(args: &[String]) -> Result<Value> {
     match op.as_str() {
         "ping" => Ok(json!({"pong": true})),
         "capabilities" => Ok(json!({"os": std::env::consts::OS, "arch": std::env::consts::ARCH,
-            "hotkeys": cfg!(windows), "uia_inspection": cfg!(windows), "publish_probe": cfg!(windows),
+            "hotkeys": cfg!(windows) || cfg!(target_os="macos") || (cfg!(target_os="linux") && std::env::var_os("DISPLAY").is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none()), "publish": true,
             "addressed_debug": false})),
-        "guard" | "panel" | "debug-picker" | "inspect-picker" | "publish-probe" => {
+        "publish" => publisher::publish(),
+        "guard" | "panel" | "debug-picker" => {
             #[cfg(windows)]
             { windows_host::dispatch(op) }
-            #[cfg(not(windows))]
-            { Err("This client backend is not implemented in probe.3; use the native IDE action manually".into()) }
+            #[cfg(target_os="linux")]
+            { linux_host::dispatch(op) }
+            #[cfg(target_os="macos")]
+            { macos_host::dispatch(op) }
+            #[cfg(not(any(windows,target_os="linux",target_os="macos")))]
+            { Err("Unsupported client; use native actions manually".into()) }
         }
         _ => Err("Unknown operation".into()),
     }

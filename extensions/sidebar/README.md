@@ -1,3 +1,7 @@
+# Sidebar 0.6.0 update
+
+The compact Manage view now uses a task list and right-click actions. Arguments and environment use individual entry prompts rather than hand-written JSON. Task bar, icon/style options, ordering, private store and v1 exchange unchanged. Import remains a palette action from the active file; the dock is opened manually if hidden. This release needs CI and real UI checks. Historical usage below describes earlier versions; use the current behavior where they differ.
+
 # Sidebar — custom task bar
 
 This independent Lathe extension is a dock panel with user-defined task buttons. It is not a replacement for the editor's native dock buttons. No built-in tasks, languages, or external executables are assumed.

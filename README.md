@@ -1,17 +1,20 @@
 # Lathe Tools
 
-Three independent language-neutral extensions for Lathe 1.28.0: TODO Explorer, Sidebar (custom task bar), Run Configurations. No private editor fork or required upstream PR.
+Three independent, language-neutral extensions for Lathe **1.28.0**: Run Configurations, Sidebar and TODO Explorer. No editor fork or required upstream change. Runtime is offline.
 
-**0.5.1 is a source-only UX fix, pending CI and runtime tests.** Version 0.5.0 built and loaded on the user’s Windows installation; runner Quick Pick passed and export/import were exercised, but a hidden-dock recovery problem was reported. 0.5.1 adds explicit recovery and opening the last export from a local window. Run Configurations 0.4.0 passed a local Windows smoke test on Lathe 1.28.0. In 0.5.0, Run Configurations adds an explicit Run action to its native Quick Pick, and both Run Configurations and Sidebar gain selective JSON import/export with review. Data remains client-global; no automatic project import, project writes, or helper. TODO remains an incomplete buffer/terminal prototype. See [Run Configurations usage](extensions/run-configurations/README.md), [Sidebar usage](extensions/sidebar/README.md), [exchange format](docs/EXCHANGE.md), [requirements](docs/REQUIREMENTS.md), [status](docs/STATUS.md), [source audit](docs/API_AUDIT.md) and [acceptance tests](docs/SMOKE_TEST.md).
+**0.6.0 source release:** Run Configurations and Sidebar 0.6.0; TODO remains 0.2.0. The Windows native Host Bridge prerequisites passed probe.3 (9/9). The new implementation has not yet been compiled or smoke-tested. See [status](docs/STATUS.md) and [acceptance tests](docs/SMOKE_TEST.md#060-acceptance-current).
 
-## Probe.3 experimental branch
+Run Configurations includes a unified selector, category tree, native field editor, optional Build/Run/Debug and reviewed exchange. Debug uses Lathe's own DAP engine and explicitly confirmed native picker selection, not a second debugger. The bridge is a bundled one-shot executable, not an installer dependency or daemon. Sidebar keeps its custom task bar and has a compact manager and per-argument/environment editor.
 
-0.5.1 regression tests and probe.1 manual native debug tests passed on Windows. Probe.2 latency and addressed UIA failed acceptance. This branch adds a bundled Rust host bridge (source only until CI builds it). **For the runner probe.3 artifact use its included offline installer, not direct extraction into `installed`.** See [Host probe.3 instructions](docs/HOST_PROBE.md). Windows operations implemented; Linux/macOS ping/capabilities only. No model/UI redesign or direct scenario dispatch yet.
+## Install from CI
 
-## Install from CI (stable WASM-only versions)
+Download `lathe-tools-installed` or `extension-installed-run-configurations` from a successful [GitHub Actions](https://github.com/LampaTorsherov/lathe-tools/actions) run for 0.6.0. Extract outside the installed directory, close Lathe completely, and run the runner's included `install.ps1` (Windows) or `sh install.sh` (Linux/macOS). **Do not copy the unmodified runner manifest directly**: the script adds exact absolute native executable permissions. Preserve work directories and back up configuration JSON before upgrading. Other two extensions can be copied normally into `extensions/installed`. No Rust on the user machine.
 
-Open [GitHub Actions](https://github.com/LampaTorsherov/lathe-tools/actions), select a successful run for the revision you want, and download `lathe-tools-installed` (all three extensions) or `extension-installed-<extension>` (one extension). Close Lathe, extract the extension directories into `%LOCALAPPDATA%\Lathe\extensions\installed\` on Windows, then restart Lathe and grant requested permissions if prompted. Each extension directory contains `extension.toml` and `extension.wasm`. Preserve unrelated extensions and permission data. No Rust installation is needed for end users. On Linux use the Lathe data directory (see the handoff).
+Merge `examples/keymap.json` into the native keymap (unchanged from probe.3). Grant the regular Lathe capabilities and, if restricted, merge only relevant exact entries from the generated `host-bridge-grants.json`. Windows `process:exec` works with the probe.3 scheme. Unix paths and backends need real-world tests. No broad wildcard process grant.
 
-CI tests and builds each crate for `wasm32-wasip2`, verifies the install layout, and uploads resolved Cargo.lock files separately. The workflow at commit `2ebe92f` passed; 0.4.0 passed user local Windows smoke tests; 0.5.0 built and loaded per user report; 0.5.1 requires its own CI and runtime tests. The generated lockfiles still need to be committed from CI.
+- [Run Configurations usage](extensions/run-configurations/README.md)
+- [Sidebar usage](extensions/sidebar/README.md)
+- [Exchange schema](docs/EXCHANGE.md), [architecture](docs/ARCHITECTURE.md), [requirements](docs/REQUIREMENTS.md)
+- [Source/API audit](docs/API.md), [historical experiments](docs/HOST_PROBE.md), [handoff](docs/HANDOFF.md)
 
-Read `AGENTS.md` before making changes; keep requirements, source audit and observed test results synchronized.
+CI tests and builds six native targets and three WASM crates, checks the packaging, and uploads real resolved lockfiles. Commit those lockfiles from a successful CI run. Read `AGENTS.md` before changing the project.

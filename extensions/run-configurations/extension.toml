@@ -1,9 +1,9 @@
 id = "lathe-run-configurations"
 name = "Run Configurations"
-version = "0.5.2-probe.3"
+version = "0.6.0"
 schema_version = 1
 authors = []
-description = "Persistent client-global run profiles with a native selector, editor and task launch."
+description = "Client-global Build / Run / Debug profiles, native tree, reviewed exchange and optional host bridge."
 requires = ["lathe"]
 lathe_capabilities = ["buffer:read", "ui:views", "tasks:spawn", "ui:prompt", "ui:status"]
 

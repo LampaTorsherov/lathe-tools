@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 — source, pending CI and smoke test
+
+- Run Configurations: native category tree and context menus, compact toolbar, dynamic Quick Pick, optional Build / Run / Debug, editable argv/env, confirmed save snapshot, Go preset, schema 1 compatibility and reviewed schema 2 exchange.
+- Native one-shot Rust bridge integrated with LC-based reveal, fixed input, global debug publication and manual native scenario confirmation. Windows retained, X11/macOS added unverified, Wayland manual fallback. No UIA or PowerShell hotkey scripts.
+- Native Build and explicit POSIX/Windows target chaining; immutable debug revisions; backups and manual fallback. No direct addressed debug or process stop API.
+- Sidebar: compact task manager, context menus and individual argv/env editor; version 0.6.0. TODO unchanged.
+- CI six native targets, WASM, exact-grant offline installers. No Rust compilation performed in authoring environment.
+
+
 ## 0.5.2-probe.3 — experimental source
 - Replace PowerShell hot path with bundled one-shot Rust bridge, Windows guarded SendInput, LC acknowledgement, native startup/guard timings and bounded read-only UIA diagnostics. Fixed additive debug C publication with backup and explicit confirmation; no addressed launch. Six-platform build matrix; Linux/macOS ping/capability stubs only. Offline installer generates exact absolute process permissions. Probe.2 failure/latency recorded in STATUS; compilation and runtime not yet verified.
 

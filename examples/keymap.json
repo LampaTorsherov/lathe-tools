@@ -1,0 +1,14 @@
+[
+  {
+    "bindings": {
+      "ctrl-alt-shift-f9": [
+        "extension::TogglePanel",
+        {
+          "extension_id": "lathe-run-configurations",
+          "panel": "run-configurations"
+        }
+      ],
+      "ctrl-alt-shift-f10": "debugger::Start"
+    }
+  }
+]

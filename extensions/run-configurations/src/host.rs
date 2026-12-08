@@ -1,11 +1,11 @@
-//! Temporary native bridge experiment. No production debug dispatch.
+//! Optional client-local bridge. LC is global; native guard refuses ambiguous windows.
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
 use lathe_extension_api as api;
 use zed_extension_api as zed;
 use serde_json::Value;
 
-const VERSION: &str = "0.5.2-probe.3";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Visibility { Unknown, Visible, Hidden }
 thread_local! {
@@ -32,7 +32,7 @@ pub fn hidden() {
 pub fn report() -> api::Result<()> {
     let ack = ACK_MS.with(Cell::get).map(|ms| format!("{ms}ms")).unwrap_or_else(|| "n/a".into());
     let last = LAST.with(|s| s.borrow().clone());
-    api::show_notification(api::NotificationLevel::Info, &format!("Probe: {:?}; shown={}; hidden={}; pending={}; ViewShown ack={ack}\n{last}",
+    api::show_notification(api::NotificationLevel::Info, &format!("Host bridge: {:?}; shown={}; hidden={}; pending={}; ViewShown ack={ack}\n{last}",
         STATE.with(Cell::get), SHOWN.with(Cell::get), HIDDEN.with(Cell::get), REQUESTED_AT.with(Cell::get).is_some()))
 }
 
@@ -40,7 +40,7 @@ fn executable() -> api::Result<String> {
     // Use the host's actual work path, not WASM target_os or current workspace.
     let (os, arch) = zed::current_platform();
     let platform = match os { zed::Os::Windows => "windows", zed::Os::Linux => "linux", zed::Os::Mac => "macos" };
-    let arch = match arch { zed::Architecture::X8664 => "x86_64", zed::Architecture::Aarch64 => "aarch64", zed::Architecture::X86 => return Err("32-bit clients have no probe bridge".into()) };
+    let arch = match arch { zed::Architecture::X8664 => "x86_64", zed::Architecture::Aarch64 => "aarch64", zed::Architecture::X86 => return Err("32-bit clients have no bundled host bridge".into()) };
     let pwd = std::env::var("PWD").map_err(|_| "Host PWD missing")?;
     let pwd = pwd.trim_end_matches('/');
     let root = pwd.strip_suffix("/work/lathe-run-configurations").ok_or("Unexpected host work layout")?;
@@ -49,9 +49,6 @@ fn executable() -> api::Result<String> {
 }
 
 fn call(op: &str) -> api::Result<(u128, Value)> {
-    if !matches!(op, "ping" | "capabilities") && zed::current_platform().0 != zed::Os::Windows {
-        return Err("Native window/debug operations are Windows-only in probe.3; use the IDE manually".into());
-    }
     let exe = executable()?;
     let start = Instant::now();
     let output = zed::process::Command::new(&exe).args([op]).output();
@@ -69,50 +66,46 @@ fn call(op: &str) -> api::Result<(u128, Value)> {
     Ok((elapsed, reply))
 }
 
-fn execute(op: &str) -> api::Result<()> {
-    let (elapsed, reply) = match call(op) {
-        Ok(r) => r,
-        Err(e) => { LAST.with(|s| *s.borrow_mut() = e.clone()); return Err(e); }
-    };
+fn execute(op: &str, notify: bool) -> api::Result<()> {
+    let (elapsed, reply) = match call(op) { Ok(r) => r, Err(e) => { LAST.with(|s| *s.borrow_mut() = e.clone()); return Err(e); } };
     let native = reply["elapsed_us"].as_u64().unwrap_or_default();
-    let message = if op == "inspect-picker" {
-        // Save names only locally. No upload, no document values. Inspect/redact before sharing.
-        let name = "probe3-uia.json";
-        let dump = serde_json::to_vec_pretty(&reply).map_err(|e| e.to_string())?;
-        std::fs::write(name, dump).map_err(|e| e.to_string())?;
-        let count = reply["data"]["nodes"].as_array().map(Vec::len).unwrap_or_default();
-        format!("process={elapsed}ms; native={native}us; nodes={count}; diagnostic saved to {}/{name}", std::env::var("PWD").unwrap_or_default())
-    } else { format!("process={elapsed}ms; native={native}us; {op}: {}", reply["data"]) };
+    let message = format!("process={elapsed}ms; native={native}us; {op}: {}", reply["data"]);
     LAST.with(|s| *s.borrow_mut() = message.clone());
-    let _ = api::show_notification(api::NotificationLevel::Info, &message);
+    if notify { let _ = api::show_notification(api::NotificationLevel::Info, &message); }
     Ok(())
 }
-
-pub fn show_panel() -> api::Result<()> {
+fn show_panel() -> api::Result<()> {
     match STATE.with(Cell::get) {
-        Visibility::Unknown => return Err("Probe: visibility unknown. Manually show and hide the panel first.".into()),
-        Visibility::Visible => return report(),
+        Visibility::Unknown => return Err("Panel visibility is unknown. Use the native Toggle Run Configurations once to initialize lifecycle state.".into()),
+        Visibility::Visible => return execute("guard", false),
         Visibility::Hidden => {}
     }
-    if REQUESTED_AT.with(Cell::get).is_some() { return Err("Probe: prior toggle not acknowledged. Manually show/hide to reset.".into()); }
+    if REQUESTED_AT.with(Cell::get).is_some() { return Err("Previous toggle not acknowledged; use the native panel toggle manually.".into()); }
     ACK_MS.with(|s| s.set(None));
     REQUESTED_AT.with(|s| s.set(Some(Instant::now())));
-    // Even a transport error could follow input submission; never retry automatically.
-    execute("panel")
+    // Never auto-retry a potentially submitted chord. A later manual LC resets it.
+    execute("panel", false)
 }
-pub fn open_debug() -> api::Result<()> { execute("debug-picker") }
-pub fn inspect_picker() -> api::Result<()> { execute("inspect-picker") }
-pub fn publish() -> api::Result<()> {
-    let items = [
-        api::PickItem { id: "cancel".into(), label: "Cancel".into(), detail: None },
-        api::PickItem { id: "publish".into(), label: "Append LatheProbe-C-93E4".into(),
-            detail: Some("Default global debug.json only; close its editor first. Backup; no automatic execution.".into()) },
-    ];
-    if api::quick_pick("Publish fixed test scenario?", &items)?.as_deref() == Some("publish") {
-        execute("publish-probe")?;
+pub fn reveal_panel() {
+    if let Err(e) = show_panel() {
+        let _ = api::show_notification(api::NotificationLevel::Warning, &format!("Use Toggle Run Configurations (Ctrl+Alt+Shift+F9 if configured). {e}"));
     }
+}
+pub fn open_debug() -> api::Result<()> { execute("debug-picker", false) }
+pub fn publish(scenario: &Value) -> api::Result<()> {
+    use std::{fs, io::Write};
+    const PATH: &str = "debug-publish-request.json";
+    const TEMP: &str = "debug-publish-request.tmp";
+    let bytes = serde_json::to_vec(scenario).map_err(|e| e.to_string())?;
+    if bytes.len() > 32768 { return Err("Native scenario exceeds 32 KiB".into()); }
+    let write = (|| -> std::io::Result<()> { let mut f = fs::File::create(TEMP)?; f.write_all(&bytes)?; f.flush()?; drop(f); fs::rename(TEMP,PATH) })();
+    if let Err(e) = write { let _ = fs::remove_file(TEMP); return Err(format!("Stage debug scenario: {e}")); }
+    let result = call("publish");
+    let _ = fs::remove_file(PATH);
+    let (elapsed, reply) = result?;
+    if reply["data"]["label"] != scenario["label"] { return Err("Native publisher returned a different scenario identity".into()); }
+    LAST.with(|s| *s.borrow_mut() = format!("publish process={elapsed}ms; {}", reply["data"]["changed"]));
     Ok(())
 }
-pub fn startup() -> api::Result<()> { execute("ping") }
-pub fn guard() -> api::Result<()> { execute("guard") }
-pub fn capabilities() -> api::Result<()> { execute("capabilities") }
+pub fn startup() -> api::Result<()> { execute("ping", true) }
+pub fn capabilities() -> api::Result<()> { execute("capabilities", true) }

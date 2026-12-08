@@ -67,23 +67,24 @@ fn render_bar(view: &mut ViewBuilder, store: &Store) {
     });
 }
 fn render_manage(view: &mut ViewBuilder, store: &Store) {
-    view.nested(true, |r| { r.button("back", "Back", Some("arrow_left")).button("add", "Add", Some("plus")); })
-        .text("Button style", TextStyle::Heading)
-        .select("style", ButtonStyle::OPTIONS, Some(store.button_style.key()))
-        .text("Tasks are shared across this client's workspaces.", TextStyle::Muted)
-        .divider();
-    view.button("export", "Export…", None).text("Import: open JSON and use Import from Active File in the command palette.", TextStyle::Muted);
+    view.nested(true, |r| {
+        button(r,"back","",Some("arrow_left"),"Back to task bar",false);
+        r.text("Tasks",TextStyle::Heading).spacer();
+        button(r,"add","",Some("plus"),"New task",store.tasks.len()>=model::MAX_TASKS);
+        button(r,"export","",Some("upload"),"Export tasks",store.tasks.is_empty());
+    }).divider();
+    view.text("Button style", TextStyle::Muted).select("style", ButtonStyle::OPTIONS, Some(store.button_style.key()));
     view.scrolling(|v| {
         for (index, task) in store.tasks.iter().enumerate() {
-            v.text(&task.label, TextStyle::Heading).nested(true, |r| {
-                button(r, &format!("edit-{}", task.id), "Edit", None, "Edit task", false);
-                button(r, &format!("copy-{}", task.id), "", Some("copy"), "Duplicate task", false);
-                button(r, &format!("up-{}", task.id), "", Some("arrow_up"), "Move up", index == 0);
-                button(r, &format!("down-{}", task.id), "", Some("arrow_down"), "Move down", index + 1 == store.tasks.len());
-                button(r, &format!("delete-{}", task.id), "", Some("trash"), "Delete task", false);
-            }).divider();
+            let mut row=api::list_row(&format!("edit-{}",task.id),&task.label,None);
+            row.icon=Some(task.icon.clone());
+            v.push(NodeKind::ListItem(row));
+            let mut menu=vec![("run","Run"),("edit","Edit"),("copy","Duplicate")];
+            if index>0 {menu.push(("up","Move up"));}
+            if index+1<store.tasks.len(){menu.push(("down","Move down"));}
+            menu.push(("delete","Delete"));v.menu(&menu);
         }
-    });
+    }).divider().text(&format!("{} task(s)",store.tasks.len()),TextStyle::Muted);
 }
 fn field(view: &mut ViewBuilder, id: &str, title: &str, value: &str) {
     view.text(title, TextStyle::Heading).button(id, &short(value), None);
@@ -95,9 +96,11 @@ fn render_editor(view: &mut ViewBuilder, draft: &Draft) {
     view.scrolling(|v| {
         field(v, "field-label", "Name", if t.label.is_empty() { "Set name…" } else { &t.label });
         field(v, "field-command", "Executable", if t.command.is_empty() { "Set executable…" } else { &t.command });
-        field(v, "field-args", "Arguments (JSON array)", &serde_json::to_string(&t.args).unwrap_or_default());
+        v.nested(true, |r| {r.text("Arguments",TextStyle::Muted).spacer();button(r,"add-arg","",Some("plus"),"Add argument",false);});
+        for (i,arg) in t.args.iter().enumerate(){v.nested(true,|r| {r.button(&format!("arg-{i}"),&if arg.is_empty(){"(empty argument)".into()}else{short(arg)},None).spacer();button(r,&format!("remove-arg-{i}"),"",Some("trash"),"Remove argument",false);});}
         field(v, "field-cwd", "Working directory", t.cwd.as_deref().unwrap_or("Current workspace (first root)"));
-        field(v, "field-env", "Environment (JSON object)", &format!("{} variable(s)", t.env.len()));
+        v.nested(true, |r| {r.text("Environment",TextStyle::Muted).spacer();button(r,"add-env","",Some("plus"),"Add environment variable",false);});
+        for (i,(key,val)) in t.env.iter().enumerate(){v.text(key,TextStyle::Muted).nested(true,|r| {r.button(&format!("env-{i}"),&if val.is_empty(){"(empty value)".into()}else{short(val)},None).spacer();button(r,&format!("remove-env-{i}"),"",Some("trash"),"Remove variable",false);});}
         v.text("Icon", TextStyle::Heading).select("field-icon", ICONS, Some(&t.icon))
             .text("Terminal", TextStyle::Heading).select("field-reveal", Reveal::OPTIONS, Some(t.reveal.key()));
         v.text("Environment values are stored as plaintext. Leave cwd empty for Windows → Linux SSH.", TextStyle::Muted);
@@ -143,6 +146,20 @@ fn spawn(task: &Task) -> api::Result<()> {
     })
 }
 fn clicked(id: &str) -> api::Result<()> {
+    if matches!(id,"add-arg"|"add-env") || ["arg-","env-","remove-arg-","remove-env-"].iter().any(|prefix|id.starts_with(*prefix)) {
+        let mut d=draft()?;
+        match id {
+            "add-arg"=>{if let Some(value)=prompt("Argument (one argv element)")?{d.task.args.push(value);}},
+            "add-env"=>{if let Some(key)=prompt("Environment variable name")?{if key.is_empty()||key.contains('=')||key.contains('\0')||d.task.env.contains_key(&key){return Err("Invalid or duplicate variable".into());}if let Some(value)=prompt("Environment value")?{d.task.env.insert(key,value);}}},
+            _=>{let (kind,index)=id.rsplit_once('-').ok_or("Invalid row")?;let i:usize=index.parse().map_err(|_|"Invalid row index")?;match kind {
+                "arg"=>{let value=d.task.args.get_mut(i).ok_or("Stale argument")?;if let Some(s)=api::prompt_input("Argument",Some(value))?{*value=s;}},
+                "remove-arg"=>{if i>=d.task.args.len(){return Err("Stale argument".into());}d.task.args.remove(i);},
+                "env"=>{let value=d.task.env.values_mut().nth(i).ok_or("Stale variable")?;if let Some(s)=api::prompt_input("Environment value",Some(value))?{*value=s;}},
+                "remove-env"=>{let key=d.task.env.keys().nth(i).ok_or("Stale variable")?.clone();d.task.env.remove(&key);},
+                _=>return Err("Unknown editor action".into()),
+            }}
+        }set_draft(Some(d));return Ok(());
+    }
     match id {
         "export" => begin_export()?,
         "open-last-export" => open_last_export()?,
@@ -199,7 +216,7 @@ fn selected(id: &str, value: &str) -> api::Result<()> {
     Ok(())
 }
 fn on_event(id: &str, event: &ViewEvent) -> api::Result<()> {
-    let result = if id.starts_with("exchange-") { exchange_event(id, event) } else if UI.with(|ui| ui.borrow().exchange.is_some()) { Err("Finish or cancel the current exchange first".into()) } else { match event { ViewEvent::Clicked => clicked(id), ViewEvent::Selected(value) => selected(id, value), _ => return Ok(()) } };
+    let result = if id.starts_with("exchange-") { exchange_event(id, event) } else if UI.with(|ui| ui.borrow().exchange.is_some()) { Err("Finish or cancel the current exchange first".into()) } else { match event { ViewEvent::Clicked => clicked(id), ViewEvent::Selected(value) => selected(id, value), ViewEvent::MenuChosen(action) if id.starts_with("edit-") && matches!(action.as_str(),"run"|"edit"|"copy"|"up"|"down"|"delete") => clicked(&format!("{}-{}",action,&id[5..])), _ => return Ok(()) } };
     UI.with(|ui| ui.borrow_mut().error = result.err());
     render()
 }

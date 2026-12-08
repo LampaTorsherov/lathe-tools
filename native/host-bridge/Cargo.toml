@@ -1,6 +1,6 @@
 [package]
 name = "lathe-host-bridge"
-version = "0.5.2-probe.3"
+version = "0.6.0"
 edition = "2024"
 publish = false
 
@@ -9,7 +9,9 @@ serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
-windows = { version = "=0.58.0", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
 
 [profile.release]
 strip = true

@@ -27,6 +27,7 @@ pub fn strict_env<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, St
 pub trait Entry: Clone + Serialize {
     fn label(&self) -> &str;
     fn clear_env(&mut self);
+    fn export_sensitive_label() -> &'static str { "Include environment values (may contain secrets)" }
 }
 
 thread_local! { static NEXT_SESSION: Cell<u64> = const { Cell::new(0) }; }
@@ -106,7 +107,7 @@ pub fn render_last_export(view: &mut ViewBuilder, filename: &str) {
 
 // Escape non-ASCII and controls in the review, including bidi overrides and
 // invisible Unicode. Never interpret imported data as markdown or links.
-fn visible(s: &str) -> String {
+pub fn visible(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii() && (!c.is_control() || c == '\n') {
         c.to_string()
     } else { format!("\\u{{{:x}}}", c as u32) }).collect::<Vec<_>>().concat()
@@ -135,8 +136,8 @@ impl<T: Entry> Session<T> {
             view.toned_text("Review every command, arguments, cwd, environment and referenced scripts. Import never runs commands. Nothing is selected initially.", TextStyle::Body, Tone::Warning);
         } else {
             view.text("Choose entries. JSON is saved in this extension's private work folder. Check arguments and paths for secrets too.", TextStyle::Muted)
-                .checkbox(&self.id("env"), "Include environment values (may contain secrets)", self.include_env);
-            if self.include_env { view.toned_text("Environment values will be exported in plaintext. Check arguments and paths for secrets too.", TextStyle::Body, Tone::Warning); }
+                .checkbox(&self.id("env"), T::export_sensitive_label(), self.include_env);
+            if self.include_env { view.toned_text("Selected sensitive fields will be exported in plaintext. Check arguments and paths for secrets too.", TextStyle::Body, Tone::Warning); }
         }
         view.text(&format!("{count} of {} selected", self.entries.len()), TextStyle::Muted);
         view.scrolling(|v| {
@@ -166,7 +167,9 @@ impl<T: Entry> Session<T> {
                     if !self.importing {
                         v.checkbox(&self.id(&format!("choose-{i}")), &format!("{}. {label}", i+1), self.selected[i]);
                     }
-                    v.button(&self.id(&format!("review-{i}")), &format!("{} {}. {label}", if self.selected[i] { "Selected:" } else { "Review:" }, i+1), None);
+                    let mut row = api::list_row(&self.id(&format!("review-{i}")), &label, Some(if self.selected[i] { "Selected · review" } else { "Review" }));
+                    row.selected = self.selected[i];
+                    v.push(api::NodeKind::ListItem(row));
                 }
             }
         });
