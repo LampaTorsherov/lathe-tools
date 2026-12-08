@@ -2,7 +2,7 @@ use lathe_extension_api as api;
 use api::{ButtonNode, DockSide, NodeKind, SurfaceEvent, TaskReveal, TaskSpec, TextStyle, Tone, ViewBuilder, ViewEvent};
 use zed_extension_api as zed;
 use std::cell::RefCell;
-use exchange_ui::{Action, Session};
+use exchange_ui::{Action, Pending, Session};
 
 mod model;
 mod storage;
@@ -16,7 +16,7 @@ const PANEL: &str = "sidebar";
 #[derive(Clone)]
 struct Draft { existing: Option<u64>, task: Task }
 #[derive(Default)]
-struct Ui { managing: bool, draft: Option<Draft>, error: Option<String>, notice: Option<String>, exchange: Option<Session<exchange::Portable>> }
+struct Ui { managing: bool, draft: Option<Draft>, error: Option<String>, notice: Option<String>, exchange: Option<Session<exchange::Portable>>, last_export: Option<String> }
 thread_local! { static UI: RefCell<Ui> = RefCell::new(Ui::default()); }
 
 fn short(s: &str) -> String {
@@ -31,6 +31,12 @@ fn render() -> api::Result<()> {
     UI.with(|ui| {
         let ui = ui.borrow();
         if let Some(e) = &ui.error { view.toned_text(&short(e), TextStyle::Body, Tone::Error); }
+        if let Some(session) = &ui.exchange { session.render(&mut view); return; }
+        if let Some(draft) = &ui.draft { render_editor(&mut view, draft); return; }
+        if let Some(notice) = &ui.notice { view.toned_text(notice, TextStyle::Body, Tone::Success); }
+        if ui.managing {
+            if let Some(filename) = &ui.last_export { exchange_ui::render_last_export(&mut view, filename); }
+        }
         let store = match &store {
             Ok(s) => s,
             Err(e) => {
@@ -38,10 +44,7 @@ fn render() -> api::Result<()> {
                 return;
             }
         };
-        if let Some(notice) = &ui.notice { view.toned_text(notice, TextStyle::Body, Tone::Success); }
-        if let Some(session) = &ui.exchange { session.render(&mut view); }
-        else if let Some(draft) = &ui.draft { render_editor(&mut view, draft); }
-        else if ui.managing { render_manage(&mut view, store); }
+        if ui.managing { render_manage(&mut view, store); }
         else { render_bar(&mut view, store); }
     });
     api::update_view(PANEL, &view.build())
@@ -142,6 +145,7 @@ fn spawn(task: &Task) -> api::Result<()> {
 fn clicked(id: &str) -> api::Result<()> {
     match id {
         "export" => begin_export()?,
+        "open-last-export" => open_last_export()?,
         "refresh" => {},
         "manage" => manage(true),
         "back" => manage(false),
@@ -206,6 +210,8 @@ impl zed::Extension for Sidebar {
         api::register_command("import-file", "Import from Active File", import_file).expect("register import");
         api::register_command("export", "Export Tasks", begin_export).expect("register export");
         api::register_command("refresh", "Refresh", render).expect("register Sidebar refresh");
+        api::register_command("cancel-pending", "Cancel Pending Operation", cancel_pending).expect("register cancel command");
+        api::register_command("open-last-export", "Open Last Export (Local Window)", open_last_export).expect("register export opener");
         api::on_surface_event(|event| match event { SurfaceEvent::ViewShown(id) if id == PANEL => render(), _ => Ok(()) });
         api::on_view_event(|view, id, event| if view == PANEL { on_event(id, event) } else { Ok(()) });
         Self
@@ -214,7 +220,33 @@ impl zed::Extension for Sidebar {
 zed::register_extension!(Sidebar);
 
 fn ensure_no_draft() -> api::Result<()> {
-    if UI.with(|ui| { let ui = ui.borrow(); ui.draft.is_some() || ui.exchange.is_some() }) { Err("Finish or cancel the current editor or exchange first".into()) } else { Ok(()) }
+    let pending = UI.with(|ui| {
+        let ui = ui.borrow();
+        Pending::from_state(ui.draft.is_some(), ui.exchange.as_ref().map(|s| s.importing))
+    });
+    if let Some(p) = pending {
+        Err(format!("Pending {}. Use Toggle Sidebar or Sidebar: Cancel Pending Operation in the command palette.", p.label()))
+    } else { Ok(()) }
+}
+
+fn discard_pending(ui: &mut Ui) -> bool {
+    let had_draft = ui.draft.take().is_some();
+    let had_exchange = ui.exchange.take().is_some();
+    ui.error = None;
+    had_draft || had_exchange
+}
+
+fn cancel_pending() -> api::Result<()> {
+    UI.with(|ui| {
+        let mut ui = ui.borrow_mut();
+        if discard_pending(&mut ui) { ui.notice = Some("Pending operation cancelled; no changes saved.".into()); }
+    });
+    render()
+}
+
+fn open_last_export() -> api::Result<()> {
+    let filename = UI.with(|ui| ui.borrow().last_export.clone()).ok_or("No export in this IDE session")?;
+    exchange_ui::open_export(&filename)
 }
 
 pub fn import_file() -> api::Result<()> {
@@ -249,10 +281,27 @@ fn exchange_event(id: &str, event: &ViewEvent) -> api::Result<()> {
                 format!("Imported {count}; skipped {} identical. Nothing executed.", entries.len() - count)
             } else {
                 let path = exchange::export(entries)?;
-                format!("Exported {path} in extensions/work/lathe-sidebar/")
+                UI.with(|ui| ui.borrow_mut().last_export = Some(path.clone()));
+                format!("Exported {path}")
             };
             UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.exchange = None; ui.notice = Some(notice); ui.managing = true; });
         },
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    #[test]
+    fn cancel_drops_editor_and_keeps_other_ui_state() {
+        let mut ui = Ui::default();
+        ui.managing = true;
+        ui.draft = Some(Draft { existing: None, task: Task::blank(1) });
+        ui.last_export = Some("sidebar-export-1.json".into());
+        assert!(discard_pending(&mut ui));
+        assert!(ui.draft.is_none() && ui.exchange.is_none() && ui.managing);
+        assert!(ui.last_export.is_some());
+        assert!(!discard_pending(&mut ui));
+    }
 }

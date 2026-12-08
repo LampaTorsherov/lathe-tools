@@ -1,4 +1,4 @@
-use crate::{exchange, exchange_ui::{Action, Session}};
+use crate::{exchange, exchange_ui::{self, Action, Pending, Session}};
 use crate::{PANEL, pick_profile, profiles::{MAX_PROFILES, Profile, Reveal, Store}, refresh_status, spawn, storage};
 use lathe_extension_api::{self as api, ButtonNode, NodeKind, PickItem, TextStyle, Tone, ViewBuilder, ViewEvent};
 use std::cell::RefCell;
@@ -16,6 +16,7 @@ struct Ui {
     error: Option<String>,
     notice: Option<String>,
     exchange: Option<Session<exchange::Portable>>,
+    last_export: Option<String>,
 }
 
 thread_local! {
@@ -43,6 +44,12 @@ pub fn render() -> api::Result<()> {
         if let Some(error) = &ui.error {
             view.toned_text(&short(error, 500), TextStyle::Body, Tone::Error);
         }
+        // An unsaved operation must remain reachable even if the private
+        // store later becomes unreadable. Cancel never needs storage.
+        if let Some(session) = &ui.exchange { session.render(&mut view); return; }
+        if let Some(draft) = &ui.draft { render_editor(&mut view, draft); return; }
+        if let Some(notice) = &ui.notice { view.toned_text(notice, TextStyle::Body, Tone::Success); }
+        if let Some(filename) = &ui.last_export { exchange_ui::render_last_export(&mut view, filename); }
         let store = match &store {
             Ok(store) => store,
             Err(error) => {
@@ -51,13 +58,7 @@ pub fn render() -> api::Result<()> {
                 return;
             }
         };
-        if let Some(notice) = &ui.notice { view.toned_text(notice, TextStyle::Body, Tone::Success); }
-        if let Some(session) = &ui.exchange { session.render(&mut view); }
-        else if let Some(draft) = &ui.draft {
-            render_editor(&mut view, draft);
-        } else {
-            render_profiles(&mut view, store, ui.filter.as_deref());
-        }
+        render_profiles(&mut view, store, ui.filter.as_deref());
     });
     api::update_view(PANEL, &view.build())
 }
@@ -138,12 +139,39 @@ fn start_draft(profile: Profile, existing: Option<u64>) -> api::Result<()> {
     })
 }
 
+pub fn pending() -> Option<Pending> {
+    UI.with(|ui| {
+        let ui = ui.borrow();
+        Pending::from_state(ui.draft.is_some(), ui.exchange.as_ref().map(|s| s.importing))
+    })
+}
+
 pub fn ensure_no_draft() -> api::Result<()> {
-    if UI.with(|ui| { let ui = ui.borrow(); ui.draft.is_some() || ui.exchange.is_some() }) {
-        Err("Finish or cancel the current editor or exchange first".into())
-    } else {
-        Ok(())
-    }
+    if let Some(p) = pending() {
+        Err(format!("Pending {}. Use the status picker, Toggle Run Configurations, or Cancel Pending Operation.", p.label()))
+    } else { Ok(()) }
+}
+
+// This is an explicit user action. A hidden panel never implicitly drops
+// the review snapshot or draft. No disk reads/writes are needed to discard it.
+fn discard_pending(ui: &mut Ui) -> bool {
+    let had_draft = ui.draft.take().is_some();
+    let had_exchange = ui.exchange.take().is_some();
+    ui.error = None;
+    had_draft || had_exchange
+}
+
+pub fn cancel_pending() -> api::Result<()> {
+    UI.with(|ui| {
+        let mut ui = ui.borrow_mut();
+        if discard_pending(&mut ui) { ui.notice = Some("Pending operation cancelled; no changes saved.".into()); }
+    });
+    crate::refresh()
+}
+
+pub fn open_last_export() -> api::Result<()> {
+    let filename = UI.with(|ui| ui.borrow().last_export.clone()).ok_or("No export in this IDE session")?;
+    exchange_ui::open_export(&filename)
 }
 
 pub fn begin_new() -> api::Result<()> {
@@ -201,6 +229,7 @@ fn choose_filter(store: &Store) -> api::Result<()> {
 fn clicked(id: &str) -> api::Result<()> {
     match id {
         "export" => begin_export()?,
+        "open-last-export" => open_last_export()?,
         "refresh" => {},
         "cancel" => set_draft(None),
         "save" => {
@@ -281,7 +310,9 @@ pub fn import_file() -> api::Result<()> {
     let buffer = api::active_buffer()?.ok_or("Open the exchange JSON in a text editor, then invoke Import from Active File")?;
     let entries = exchange::parse(&buffer.text)?;
     UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.error = None; ui.notice = None; ui.exchange = Some(Session::new(entries, true)); });
-    render()
+    let result = crate::refresh();
+    let _ = api::show_notification(api::NotificationLevel::Info, "Import ready for review. If the dock is hidden, use Toggle Run Configurations. The status picker can cancel the pending import.");
+    result
 }
 
 pub fn begin_export() -> api::Result<()> {
@@ -290,7 +321,7 @@ pub fn begin_export() -> api::Result<()> {
     if store.profiles.is_empty() { return Err("Nothing to export".into()); }
     let entries = store.profiles.iter().map(exchange::Portable::from).collect();
     UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.error = None; ui.notice = None; ui.exchange = Some(Session::new(entries, false)); });
-    render()
+    crate::refresh()
 }
 
 fn exchange_event(id: &str, event: &ViewEvent) -> api::Result<()> {
@@ -307,10 +338,30 @@ fn exchange_event(id: &str, event: &ViewEvent) -> api::Result<()> {
                 format!("Imported {count}; skipped {} identical. Nothing executed.", entries.len() - count)
             } else {
                 let path = exchange::export(entries)?;
-                format!("Exported {path} in extensions/work/lathe-run-configurations/")
+                UI.with(|ui| ui.borrow_mut().last_export = Some(path.clone()));
+                format!("Exported {path}")
             };
             UI.with(|ui| { let mut ui = ui.borrow_mut(); ui.exchange = None; ui.notice = Some(notice); });
         },
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_drops_import_and_keeps_other_ui_state() {
+        let mut ui = Ui::default();
+        ui.exchange = Some(Session::new(vec![exchange::Portable::from(&Profile::blank())], true));
+        ui.filter = Some("Test".into());
+        ui.last_export = Some("run-configurations-export-1.json".into());
+        ui.error = Some("previous error".into());
+        assert!(discard_pending(&mut ui));
+        assert!(ui.exchange.is_none() && ui.draft.is_none() && ui.error.is_none());
+        assert_eq!(ui.filter.as_deref(), Some("Test"));
+        assert!(ui.last_export.is_some());
+        assert!(!discard_pending(&mut ui));
+    }
 }

@@ -16,3 +16,7 @@ Both task launchers keep their existing private client-global stores. No project
 
 ## Scope and priorities
 No extra extensions, Go hardcoding, Docker or database integration. Implement using verified public host APIs only. Acceptance requires native UI behavior, not just compilation; release independently through CI after integration tests.
+
+
+## Recovery refinement (0.5.1)
+Hiding the dock must never strand a pending edit/import/export: status picker remains available with recovery actions, both launchers have palette cancellation, and explicit Cancel drops only the unsaved operation. No automatic cancellation on hidden events. Keep Refresh non-destructive. Show full client export path and offer explicit last-export editor opening from local windows; do not auto-open in unknown/SSH workspace. No new privileges or project writes.

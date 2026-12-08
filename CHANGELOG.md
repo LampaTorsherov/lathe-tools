@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.5.0 — source snapshot, not released
+## 0.5.1 — source snapshot, not released
+- Runner status item reports a pending edit/import/export and always opens a recovery Quick Pick in that state; Resume redraws the view and gives the native toggle command, Cancel discards only the unsaved operation. Both launchers provide a palette Cancel Pending Operation independent of dock visibility. No implicit cancellation on hiding a dock. Refresh remains non-destructive.
+- Both launchers show the absolute client export path (host PWD) and provide Open exported JSON / Open Last Export (Local Window) for the latest export of the current IDE session. Explicit local-window action only; the host cannot distinguish SSH from local or target another window. No new grants, file dialog, project writes or automatic launch.
+- User confirmed 0.5.0 build/load and runner Quick Pick, exercised export/re-import, reported hidden dock left a pending import and status clicks were blocked. No full Sidebar/SSH or exchange edge-case acceptance claim. Source tests added for pending-state cancellation and host path construction; new CI/runtime verification required.
+
+## 0.5.0 — built and locally exercised; UX issue found, not released
 - Run Configurations: selector icon instead of play, no internal IDs in visible profile names, explicit Run active as first Quick Pick action, separate selection, new/manage entries and stale picker snapshot checks. New/manage prepare the dock UI; public API cannot open it programmatically.
 - Both Run Configurations and Sidebar now versioned 0.5.0: selective JSON import from the active editor, per-entry review and opt-in, additive merge with fresh local IDs and exact duplicate skipping; selective export to private work folder, env values excluded by default. Existing private storage formats unchanged. New `buffer:read` capability, no buffer writes, project writes or automatic execution. No new runtime dependencies; shared exchange UI source compiled independently into each crate.
 - CI handles old root package versions in existing lockfiles during version bumps, then builds locked. Added harmless Windows exchange fixtures.

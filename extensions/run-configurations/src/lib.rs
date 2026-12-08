@@ -13,14 +13,17 @@ use profiles::{Profile, Reveal, Store};
 const PANEL: &str = "run-configurations";
 
 fn update_status(store: &Store) -> api::Result<()> {
-    let label = match store.active() {
+    let pending = ui::pending();
+    let label = if let Some(p) = pending {
+        format!("Run: Pending {}", p.label())
+    } else { match store.active() {
         Some(p) => format!("Run: {}", ui::short(&p.label, 30)),
         None => "Run: Select profile".into(),
-    };
+    }};
     api::set_status_item(Some(&StatusItem {
         label,
         icon: Some("chevron_down".into()),
-        tooltip: Some("Run or select a client-global profile".into()),
+        tooltip: Some(if pending.is_some() { "Resume or cancel the pending operation" } else { "Run or select a client-global profile" }.into()),
         tone: Tone::Neutral,
     }))
 }
@@ -44,8 +47,33 @@ fn refresh() -> api::Result<()> {
     status.and(panel)
 }
 
+fn pick_pending(pending: exchange_ui::Pending) -> api::Result<()> {
+    let items = [
+        PickItem { id: "resume".into(), label: format!("Resume {}", pending.label()),
+            detail: Some("If hidden, use Toggle Run Configurations in the command palette".into()) },
+        PickItem { id: "cancel".into(), label: format!("Cancel pending {}", pending.label()),
+            detail: Some("Discard unsaved changes; keep existing profiles".into()) },
+    ];
+    let choice = api::quick_pick("Pending operation", &items)?;
+    // A dismissed picker never changes state. The public API cannot open
+    // the dock, so Resume only redraws it and gives the native toggle hint.
+    match choice.as_deref() {
+        Some("resume") => {
+            let result = refresh();
+            let _ = api::show_notification(api::NotificationLevel::Info,
+                "Continue in Run Configurations. If hidden, use Toggle Run Configurations in the command palette.");
+            result
+        },
+        Some("cancel") => {
+            if ui::pending() != Some(pending) { return Err("Pending operation changed. Open the picker again.".into()); }
+            ui::cancel_pending()
+        },
+        _ => Ok(()),
+    }
+}
+
 fn pick_profile() -> api::Result<()> {
-    ui::ensure_no_draft()?;
+    if let Some(pending) = ui::pending() { return pick_pending(pending); }
     let snapshot = storage::load()?;
     let mut items = Vec::new();
     if let Some(p) = snapshot.active() {
@@ -72,7 +100,7 @@ fn pick_profile() -> api::Result<()> {
             },
             "new" => {
                 ui::begin_new()?;
-                ui::render()?;
+                refresh()?;
                 let _ = api::show_notification(api::NotificationLevel::Info, "New profile ready in Run Configurations dock. Open the dock if hidden.");
             },
             "manage" => {
@@ -119,7 +147,7 @@ fn run_active() -> api::Result<()> {
 fn edit_active() -> api::Result<()> {
     let store = storage::load()?;
     ui::begin_edit(store.active().ok_or("Select a run profile first")?.clone())?;
-    ui::render()
+    refresh()
 }
 
 struct Runner;
@@ -133,6 +161,8 @@ impl zed::Extension for Runner {
         api::register_command("import-file", "Import from Active File", ui::import_file).expect("register import");
         api::register_command("export", "Export Profiles", ui::begin_export).expect("register export");
         api::register_command("refresh", "Refresh", refresh).expect("register refresh command");
+        api::register_command("cancel-pending", "Cancel Pending Operation", ui::cancel_pending).expect("register cancel command");
+        api::register_command("open-last-export", "Open Last Export (Local Window)", ui::open_last_export).expect("register export opener");
         api::on_surface_event(|event| match event {
             SurfaceEvent::ViewShown(id) if id == PANEL => refresh(),
             SurfaceEvent::StatusItemClicked => pick_profile(),

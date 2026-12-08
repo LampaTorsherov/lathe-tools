@@ -30,3 +30,7 @@ Sidebar is now an independent custom task launcher, not a native tool-window bar
 
 ## 0.5 scope clarification
 User verified runner 0.4.0 on Windows and explicitly abandoned automatic project-scope storage. Keep private client-global stores, explicit reviewed portable JSON import/export for both launchers, no project writes/helper/auto-sync. New `buffer:read` solely for explicit import from the active editor. Runner Quick Pick has a distinct Run action, not implicit run on select. See docs/EXCHANGE.md and STATUS.md for current verification. Do not claim a hidden dock opens from extension code; the public API lacks that operation.
+
+
+## 0.5.1 recovery clarification
+0.5.0 user build/load and runner Quick Pick passed; hidden dock during import trapped pending state. Always allow explicit recovery independent of dock visibility. Preserve draft on hide; no implicit commit/cancel. Export opening uses actual client PWD plus generated name, explicit local-window action only. Keep native Toggle for dock visibility; never promise a programmatic reveal. See current STATUS and SMOKE_TEST.

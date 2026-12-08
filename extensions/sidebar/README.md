@@ -16,10 +16,15 @@ Tasks and appearance are client-global, stored as `sidebar.json` inside the exte
 
 ## Import / Export
 
-Open a portable JSON file in a single-file editor, grant `buffer:read`, and invoke **Sidebar: Import from Active File**. Open the Sidebar dock, review each desired entry, select it, go Back to list and click Import. Nothing executes. Use Export in Manage or **Sidebar: Export Tasks**; select entries, optionally include env (off by default), then Export. Copy the reported `sidebar-export-N.json` from `extensions/work/lathe-sidebar/` manually into your repository. Button style and internal IDs are never exported. See [exchange format and security](../../docs/EXCHANGE.md).
+Open a portable JSON file in a single-file editor, grant `buffer:read`, and invoke **Sidebar: Import from Active File**. Open the Sidebar dock, review each desired entry, select it, go Back to list and click Import. Nothing executes. Use Export in Manage or **Sidebar: Export Tasks**; select entries, optionally include env (off by default), then Export. The manager shows the full client path of `sidebar-export-N.json` and an opener for local windows. Copy it into your repository if desired. Button style and internal IDs are never exported. See [exchange format and security](../../docs/EXCHANGE.md).
 
 ## Developer notes
 
 `model.rs` handles validation and ordering with pure unit tests; `storage.rs` performs private JSON persistence; `lib.rs` adapts the model to the pinned Lathe API. The GUI uses explicit prompts for text fields rather than assuming debounced input events have reached WASM before the Save click. The icon picker lists verified names from `crates/icons/src/icons.rs` in Lathe 1.28.0. Commands are scheduled by `spawn_task`, not executed via `std::process`.
 
 No compiled WASM or runtime test results are included. Run CI and the Sidebar acceptance cases in `docs/SMOKE_TEST.md` before releasing.
+
+
+### Recover a hidden dock / open an export (0.5.1)
+
+Use the native Toggle panel command to reopen a pending review or editor. The palette **Cancel Pending Operation** discards only unsaved changes without reopening the panel; Refresh keeps them. For Run Configurations, status clicks also open a recovery picker while pending. After exporting, the manager displays the complete client path and **Open exported JSON (local window)**. You may also invoke **Open Last Export (Local Window)** from the palette for the latest file of this IDE session. Use a local window, never an SSH window, for this action. The file remains saved even if the editor cannot open it.

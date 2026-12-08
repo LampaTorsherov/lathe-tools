@@ -1,6 +1,6 @@
 id = "lathe-sidebar"
 name = "Sidebar"
-version = "0.5.0"
+version = "0.5.1"
 schema_version = 1
 authors = []
 description = "Custom task buttons with a native editor, ordering and display styles."

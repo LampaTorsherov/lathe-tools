@@ -43,6 +43,67 @@ pub struct Session<T> {
 
 pub enum Action { Changed, Cancel, Commit }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending { Edit, Import, Export }
+
+impl Pending {
+    pub fn from_state(editing: bool, exchange_importing: Option<bool>) -> Option<Self> {
+        match exchange_importing {
+            Some(true) => Some(Self::Import),
+            Some(false) => Some(Self::Export),
+            None if editing => Some(Self::Edit),
+            None => None,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self { Self::Edit => "editor", Self::Import => "import", Self::Export => "export" }
+    }
+}
+
+// Lathe v1.28.0 passes the actual client work directory via PWD, using
+// forward slashes even on Windows. Do not use the WASI guest's Unix path
+// semantics to interpret a Windows drive prefix. Only generated file names
+// are accepted; never send a path from imported data to the host.
+fn export_path_from(pwd: &str, filename: &str) -> api::Result<String> {
+    let bytes = pwd.as_bytes();
+    let absolute = pwd.starts_with('/') || (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':' && bytes[2] == b'/');
+    if !absolute || filename.is_empty() || filename == "." || filename == ".."
+        || !filename.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.')) {
+        return Err("Client export path unavailable".into());
+    }
+    Ok(format!("{}/{}", pwd.trim_end_matches('/'), filename))
+}
+
+pub fn export_path(filename: &str) -> api::Result<String> {
+    let pwd = std::env::var("PWD").map_err(|_| "Client work directory unavailable")?;
+    export_path_from(&pwd, filename)
+}
+
+pub fn open_export(filename: &str) -> api::Result<()> {
+    if !std::fs::metadata(filename).map(|m| m.is_file()).unwrap_or(false) {
+        return Err("Export no longer exists in the extension work folder".into());
+    }
+    // Explicit user action only. Host resolves the path in the active
+    // workspace, so the caller must be in a local window, not an SSH window.
+    api::open_location(&export_path(filename)?, None, None)
+}
+
+pub fn render_last_export(view: &mut ViewBuilder, filename: &str) {
+    view.text("Last export (client filesystem)", TextStyle::Heading);
+    match export_path(filename) {
+        Ok(path) => {
+            // Avoid exceeding the host's 2,000-character node limit.
+            for chunk in path.chars().collect::<Vec<_>>().chunks(1500) {
+                view.text(&chunk.iter().collect::<String>(), TextStyle::Body);
+            }
+            view.button("open-last-export", "Open exported JSON (local window)", None);
+            view.text("Use a local Lathe window, not an SSH window.", TextStyle::Muted);
+        },
+        Err(_) => { view.text(filename, TextStyle::Body); },
+    }
+}
+
 // Escape non-ASCII and controls in the review, including bidi overrides and
 // invisible Unicode. Never interpret imported data as markdown or links.
 fn visible(s: &str) -> String {
@@ -200,6 +261,24 @@ mod tests {
         assert_eq!(s.chosen()[0].env["X"], "secret");
         s.event(&env, &ViewEvent::Toggled(false)).unwrap();
         assert!(s.chosen()[0].env.is_empty());
+    }
+    #[test]
+    fn pending_state_distinguishes_operations() {
+        assert_eq!(Pending::from_state(false, None), None);
+        assert_eq!(Pending::from_state(true, None), Some(Pending::Edit));
+        assert_eq!(Pending::from_state(false, Some(true)), Some(Pending::Import));
+        assert_eq!(Pending::from_state(false, Some(false)), Some(Pending::Export));
+    }
+    #[test]
+    fn client_export_path_uses_host_path_syntax() {
+        let file = "sidebar-export-1.json";
+        assert_eq!(export_path_from("C:/Users/Test/Lathe/work/", file).unwrap(),
+            "C:/Users/Test/Lathe/work/sidebar-export-1.json");
+        assert_eq!(export_path_from("/home/test/work", file).unwrap(), "/home/test/work/sidebar-export-1.json");
+        assert_eq!(export_path_from("//server/share/work", file).unwrap(), "//server/share/work/sidebar-export-1.json");
+        assert!(export_path_from(".", file).is_err());
+        assert!(export_path_from("C:relative", file).is_err());
+        assert!(export_path_from("/work", "../private.json").is_err());
     }
     #[test]
     fn invisible_characters_are_escaped() {

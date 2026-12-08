@@ -1,4 +1,4 @@
-# Explicit JSON exchange (0.5.0)
+# Explicit JSON exchange (0.5.x)
 
 Configuration belongs to the client, not the current project. Opening or editing project files never imports or runs tasks. There is no project filesystem access, helper, automatic synchronization, or editor fork. Both launchers use independent formats with the same schema number, and reject each other's files.
 
@@ -52,7 +52,11 @@ Harmless Windows smoke-test fixtures are included in `examples/exchange/`.
 
 ## Export
 
-Use Export in the manager panel or the Export Profiles / Export Tasks palette command. Select individual entries. Environment maps are empty by default, with explicit opt-in to include their plaintext values. Review arguments, executable, paths and labels for secrets too; no automatic secret detection. Export writes a new numbered `run-configurations-export-N.json` or `sidebar-export-N.json` in the corresponding extension work directory (normally `%LOCALAPPDATA%\Lathe\extensions\work\lathe-run-configurations\` or `lathe-sidebar\` on Windows). The panel reports the filename. Copy it manually to the desired repository. Existing exports are not overwritten. There is no native Save As API, no absolute project write, no automatic sync. If the editor is connected over SSH, the export is still on the client.
+Use Export in the manager panel or the Export Profiles / Export Tasks palette command. Select individual entries. Environment maps are empty by default, with explicit opt-in to include their plaintext values. Review arguments, executable, paths and labels for secrets too; no automatic secret detection. Export writes a new numbered `run-configurations-export-N.json` or `sidebar-export-N.json` in the corresponding extension work directory (normally `%LOCALAPPDATA%\Lathe\extensions\work\lathe-run-configurations\` or `lathe-sidebar\` on Windows). The panel reports the full client path from PWD and offers Open exported JSON (local window). The Open Last Export (Local Window) palette command works for the most recent export of this IDE session, even when the panel is hidden. In a local Lathe window, open the JSON and use the editor’s Save As or manually copy to the desired repository. Do not invoke the open action in an SSH window: the host routes open_location to the active workspace. Export itself remains valid even when opening fails. Existing exports are not overwritten. There is no native Save As API, no absolute project write, no automatic sync. If the editor is connected over SSH, the export is still on the client.
+
+## Recovery (0.5.1)
+
+Hiding the dock preserves the draft or review. Runner status shows the pending operation and its Quick Pick offers Resume (redraws and tells how to use the native Toggle Run Configurations command) or explicit Cancel. Either launcher can discard unsaved state with its Cancel Pending Operation palette command. Refresh does not discard state. The public API cannot reopen a hidden panel by itself; use the native Toggle command. No tasks are executed by recovery or cancellation.
 
 ## Trust boundary
 

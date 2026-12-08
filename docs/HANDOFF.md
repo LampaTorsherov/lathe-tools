@@ -1,6 +1,6 @@
 # Development handoff — 2026-12-08
 
-**Latest continuation: see the final section (0.4.0).** Earlier state and recommendations are retained as historical evidence, not the current implementation status.
+**Latest continuation: see the final section (0.5.1).** Earlier state and recommendations are retained as historical evidence, not the current implementation status.
 
 ## Read this first
 
@@ -60,3 +60,8 @@ This handoff records observations and remaining work, not a production release o
 ## Continuation update — 0.5.0
 
 User confirmed Run Configurations 0.4.0 on Windows Lathe 1.28.0: CI build and load successful, ui:status grant fixes missing status item, Quick Pick selects, panel Run works with cmd.exe, restart retains profile and selection. Agreed 0.5.0: selector chevron/no internal ID, first explicit Run active entry, separate select entries, new/manage. Research found no public active workspace identity or project filesystem write access for dock/status events, so user explicitly rejected project scope and helper; retain private global stores and provide auditable Import/Export for both task launchers. Implemented in source with separate portable DTOs, bounded validated snapshots and additive commit, opt-in per entry, env redaction default and numbered private exports. See EXCHANGE.md and STATUS.md. Added `buffer:read` for active editor import; no implicit imports, no project writes, no automatic task runs. Hidden dock must be opened manually; native picker can run explicit action using current host workspace only. Sidebar and Run Configurations both advance to 0.5.0; TODO remains unchanged. No Rust toolchain in authoring container, DNS failed; test/build via CI and user smoke; source patch based on exact delivered 0.4.0 archive, not remote HEAD. Next: verify focused smoke tests, then TODO Explorer development as previously planned.
+
+
+## Continuation update — 0.5.1
+
+User confirmed 0.5.0 built, installed, launched and marked all six runner Quick Pick checks successful. Export/open/import exercised manually. Reported UX trap: hidden runner dock with pending import blocked status click, repeat import errors, native Toggle restores panel; export manual navigation inconvenient. 0.5.1 fixes pending UI recovery in source, adds both launchers’ explicit palette cancel and last-export opener/full client path, runner pending picker and status. Native dock toggle remains a host action; Resume cannot open it. Open Last Export is explicit and local-window-only because open_location routes to active workspace. No implicit session discard, no new grants/storage changes. Tests added, no Rust available in authoring container. Base is the delivered 0.5.0 source snapshot, no push. Verify CI, close/reopen/cancel regressions and opening exports, then proceed to TODO. See STATUS.md for observed vs pending verification.
