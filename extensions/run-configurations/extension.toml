@@ -1,0 +1,8 @@
+id = "lathe-run-configurations"
+name = "Run Configurations (prototype)"
+version = "0.2.0"
+schema_version = 1
+authors = []
+description = "Explicit terminal-based run and test profiles; native debugging remains in Lathe."
+requires = ["lathe"]
+lathe_capabilities = ["ui:views", "tasks:spawn", "ui:prompt"]

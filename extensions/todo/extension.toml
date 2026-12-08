@@ -1,0 +1,8 @@
+id = "lathe-todo"
+name = "TODO Explorer (prototype)"
+version = "0.2.0"
+schema_version = 1
+authors = []
+description = "Project task shortcuts and TODO navigation for an explicitly scanned editor buffer."
+requires = ["lathe"]
+lathe_capabilities = ["ui:views", "buffer:read", "tasks:spawn"]

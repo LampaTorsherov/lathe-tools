@@ -1,0 +1,41 @@
+{
+  "extension_settings": {
+    "lathe-run-configurations": {
+      "profiles": [
+        {
+          "id": "app",
+          "label": "Application",
+          "kind": "run",
+          "command": "python",
+          "args": [
+            "app.py"
+          ],
+          "debug_profile": "Debug application"
+        },
+        {
+          "id": "tests",
+          "label": "Tests",
+          "kind": "test",
+          "command": "python",
+          "args": [
+            "-m",
+            "unittest",
+            "discover"
+          ]
+        },
+        {
+          "id": "coverage",
+          "label": "Coverage",
+          "kind": "coverage",
+          "command": "coverage",
+          "args": [
+            "run",
+            "-m",
+            "unittest",
+            "discover"
+          ]
+        }
+      ]
+    }
+  }
+}
