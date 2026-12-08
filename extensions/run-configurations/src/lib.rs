@@ -89,8 +89,11 @@ fn pick_profile() -> api::Result<()> {
     if snapshot.profiles.len() < profiles::MAX_PROFILES {
         items.push(PickItem { id: "new".into(), label: "New configuration".into(), detail: Some("Open editor in Run Configurations dock".into()) });
     }
-    items.push(PickItem { id: "probe-panel".into(), label: "Probe: Show Panel".into(), detail: Some("Single-window Windows test".into()) });
+    items.push(PickItem { id: "probe-panel".into(), label: "Probe: Show Panel (Native)".into(), detail: Some("Toolhelp; no CIM or fixed sleep".into()) });
+    items.push(PickItem { id: "probe-panel-lean".into(), label: "Probe: Show Panel (Lean)".into(), detail: Some("No C# compilation; WindowsBase + WMI".into()) });
     items.push(PickItem { id: "probe-debug".into(), label: "Probe: Open Debug Picker".into(), detail: Some("Never confirms or starts a scenario".into()) });
+    items.push(PickItem { id: "probe-debug-a".into(), label: "Probe: Debug A (Exact UIA)".into(), detail: Some("Explicitly invoke fixed test scenario A if uniquely verified".into()) });
+    items.push(PickItem { id: "probe-debug-b".into(), label: "Probe: Debug B (Exact UIA)".into(), detail: Some("Explicitly invoke fixed test scenario B if uniquely verified".into()) });
     items.push(PickItem { id: "manage".into(), label: "Manage configurations".into(), detail: Some("Use Run Configurations dock".into()) });
     if let Some(id) = api::quick_pick("Run Configurations", &items)? {
         ui::ensure_no_draft()?;
@@ -108,6 +111,9 @@ fn pick_profile() -> api::Result<()> {
             },
             "probe-panel" => probe::show_panel()?,
             "probe-debug" => probe::open_debug()?,
+            "probe-panel-lean" => probe::show_panel_lean()?,
+            "probe-debug-a" => probe::debug_a()?,
+            "probe-debug-b" => probe::debug_b()?,
             "manage" => {
                 ui::render()?;
                 let _ = api::show_notification(api::NotificationLevel::Info, "Use the Run Configurations dock to manage profiles.");
@@ -168,8 +174,12 @@ impl zed::Extension for Runner {
         api::register_command("refresh", "Refresh", refresh).expect("register refresh command");
         api::register_command("cancel-pending", "Cancel Pending Operation", ui::cancel_pending).expect("register cancel command");
         api::register_command("open-last-export", "Open Last Export (Local Window)", ui::open_last_export).expect("register export opener");
-        api::register_command("probe-panel", "Probe: Show Panel", probe::show_panel).expect("register panel probe");
+        api::register_command("probe-panel", "Probe: Show Panel (Native)", probe::show_panel).expect("register panel probe");
         api::register_command("probe-debug", "Probe: Open Debug Picker", probe::open_debug).expect("register debug probe");
+        api::register_command("probe-panel-lean", "Probe: Show Panel (Lean)", probe::show_panel_lean).expect("register lean probe");
+        api::register_command("probe-debug-a", "Probe: Debug A (Exact UIA)", probe::debug_a).expect("register exact debug A");
+        api::register_command("probe-debug-b", "Probe: Debug B (Exact UIA)", probe::debug_b).expect("register exact debug B");
+        api::register_command("probe-startup", "Probe: PowerShell Startup", probe::startup).expect("register startup probe");
         api::register_command("probe-state", "Probe: Panel State", probe::report).expect("register state probe");
         api::on_surface_event(|event| match event {
             SurfaceEvent::ViewShown(id) if id == PANEL => { probe::shown(); refresh() },

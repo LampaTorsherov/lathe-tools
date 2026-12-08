@@ -27,3 +27,9 @@ Do not label 0.5.0 a production release.
 ## 0.5.1 user result and host diagnostic branch
 
 User reports all 0.5.1 regression checks work on Windows. User requests native Run/Debug plus custom commands, arbitrary categories, unified Quick Pick, cross-platform optional host bridge, no supplied executable or IDE fork. This branch is a temporary Windows-only 0.5.2-probe.1 diagnostic; see HOST_PROBE.md. Two exact PowerShell invocations, explicit palette/picker actions only, lifecycle counters, no automatic debug confirmation or profile data changes. Static source and manifest checks only; Rust toolchain and real host unavailable here. Direct scenario dispatch, safe global debug publishing, multi-window and other clients remain unverified. No release or GitHub push.
+
+## 0.5.2-probe.2 (experimental branch)
+
+- Probe.1 user result: all 16 tests PASS on Windows Lathe 1.28.0, including manual A/B selection and native build/debug. Severe click-to-action delay reported. No numerical timing yet.
+- Probe.2 source: removes fixed sleep; Native removes CIM using Toolhelp process snapshot, Lean avoids C# compilation using existing framework interop and direct WMI; neither bypasses foreground/parent guard. Records script timings, process round trip, ViewShown ack and startup-only floor. No automatic retry after uncertain Toggle. Adds fixed exact A/B UIA test, explicit only, no fuzzy confirmation or arbitrary label execution. May fail if UIA unavailable, duplicates exist, InvokePattern missing or native provider stalls. No direct dispatch API or guaranteed timing, no global debug writes, no extra EXE. Six exact PowerShell grants. Single local Windows window only.
+- Static checks: manifests and scripts exact match; patch application checked against supplied probe.1; no Rust/PowerShell toolchain or actual Lathe in authoring environment. CI build, PS syntax/runtime and latency, address dispatch, other OSes/SSH/multi-window unverified. No push/release.

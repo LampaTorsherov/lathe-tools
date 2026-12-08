@@ -37,3 +37,8 @@ Initial uncompiled two-extension prototype.
 
 - Temporary explicit Windows panel lifecycle and native debug picker diagnostics; no automatic debug launch, profile schema changes, or shipped helper.
 - Two narrowly declared PowerShell exec capabilities; no other extension changes. See `docs/HOST_PROBE.md`. Not compiled or runtime-tested by author.
+
+## 0.5.2-probe.2 (experimental, Run Configurations only)
+
+- Compare Native (Toolhelp, no CIM) and Lean (existing .NET interop, no C# compiler) hotkey paths without fixed delay; measure process time, script stages, startup floor and LC acknowledgement.
+- Attempt exact A/B UI Automation row invocation in the native debug picker only on explicit request and strict identity/focus checks. No injected search/Enter. Not a verified native dispatch or release.
