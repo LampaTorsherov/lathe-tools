@@ -56,7 +56,7 @@ pub fn render() -> api::Result<()> {
 fn tree_profile(v: &mut ViewBuilder, p: &Profile, active: bool, indent: u8) {
     let mut row = api::list_row(&format!("select-{}",p.id),&p.label,None);
     row.indent=indent; row.selected=active;
-    row.icon=Some(if p.debug.is_some() { "debug" } else if p.can_run() { "terminal" } else { "hammer" }.into());
+    row.icon=Some(if p.debug.is_some() { "debug" } else if p.can_run() { "terminal" } else { "tool_hammer" }.into());
     row.tooltip=Some(format!("{}{}",p.label,if active {" · Active"}else{""}));
     v.push(NodeKind::ListItem(row));
     let mut menu=Vec::new();
@@ -70,8 +70,8 @@ fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {
     v.nested(true,|r| {
         r.text("Configurations",TextStyle::Heading).spacer();
         button(r,"add","",Some("plus"),"New configuration",store.profiles.len()>=MAX_PROFILES);
-        button(r,"export","",Some("upload"),"Export profiles",store.profiles.is_empty());
-        button(r,"refresh","",Some("refresh"),"Refresh",false);
+        button(r,"export","",Some("arrow_up"),"Export profiles",store.profiles.is_empty());
+        button(r,"refresh","",Some("rotate_cw"),"Refresh",false);
     });
     v.nested(true,|r| {
         let p=store.active();
@@ -80,7 +80,7 @@ fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {
         if let Some(p)=p {
             if p.can_run() { button(r,&format!("active-run-{}",p.id),"",Some("play_filled"),"Run active profile",false); }
             if p.debug.is_some() { button(r,&format!("active-debug-{}",p.id),"",Some("debug"),"Debug active profile",false); }
-            if p.build.is_some() { button(r,&format!("active-build-{}",p.id),"",Some("hammer"),"Build active profile",false); }
+            if p.build.is_some() { button(r,&format!("active-build-{}",p.id),"",Some("tool_hammer"),"Build active profile",false); }
         }
     }).divider();
     if store.profiles.is_empty() { v.text("Create a configuration with +.",TextStyle::Muted); }

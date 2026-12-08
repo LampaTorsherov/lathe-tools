@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.6.0 — source, pending CI and smoke test
+## 0.6.0 — experimental, acceptance pending
+
+- Correct native icon names in Run Configurations and Sidebar after user reported invisible toolbar buttons; keep version 0.6.0 until release.
 
 - Run Configurations: native category tree and context menus, compact toolbar, dynamic Quick Pick, optional Build / Run / Debug, editable argv/env, confirmed save snapshot, Go preset, schema 1 compatibility and reviewed schema 2 exchange.
 - Native one-shot Rust bridge integrated with LC-based reveal, fixed input, global debug publication and manual native scenario confirmation. Windows retained, X11/macOS added unverified, Wayland manual fallback. No UIA or PowerShell hotkey scripts.

@@ -71,7 +71,7 @@ fn render_manage(view: &mut ViewBuilder, store: &Store) {
         button(r,"back","",Some("arrow_left"),"Back to task bar",false);
         r.text("Tasks",TextStyle::Heading).spacer();
         button(r,"add","",Some("plus"),"New task",store.tasks.len()>=model::MAX_TASKS);
-        button(r,"export","",Some("upload"),"Export tasks",store.tasks.is_empty());
+        button(r,"export","",Some("arrow_up"),"Export tasks",store.tasks.is_empty());
     }).divider();
     view.text("Button style", TextStyle::Muted).select("style", ButtonStyle::OPTIONS, Some(store.button_style.key()));
     view.scrolling(|v| {
