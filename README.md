@@ -34,7 +34,7 @@ On Windows, portable Run Configurations export also uses a native Save As dialog
 
 ### Integrated Sidebar
 
-Use `Run Configurations: Toggle Sidebar` to open the left dock. In a profile's context menu or More choose `Pin to Sidebar`, then Run, Build or Debug. The pin uses the saved profile and does not change the active selection. Change action/icon, reorder or unpin from that same menu. Icons-only is the default; `More → Sidebar: icons and names` enables horizontal names. Lathe's public UI does not support rotated text or an independent custom outer tool-window rail.
+Use `Run Configurations: Toggle Sidebar` to open the left dock. In a profile's context menu or More choose `Pin to Sidebar`, then Run, Build or Debug. The pin uses the saved profile and does not change the active selection. Change action/icon, reorder or unpin from that same menu. Compact icon-and-name buttons are the default for new stores; long names are shortened to 20 characters, with the full name and action in the tooltip. `More → Sidebar: icons and names` enables names in an existing icons-only store; `Sidebar: icons only` remains optional. Lathe 1.28.0 owns the shared left dock width (default 300 px), so resize the dock manually for a narrower launcher. The public UI does not support rotated text, a per-extension dock width or an independent custom outer tool-window rail.
 
 Portable profile JSON excludes pins and appearance.
 

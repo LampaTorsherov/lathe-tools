@@ -3,13 +3,20 @@ use crate::{execution, profiles::PinAction, storage, ui};
 use lathe_extension_api::{self as api, ButtonNode, NodeKind, TextStyle, Tone, ViewBuilder, ViewEvent};
 
 pub const PANEL: &str = "pinned-configurations";
+const LABEL_CHARS: usize = 20;
+
+// Keep the vertical launcher usable in a narrow user-resized dock. The
+// dock's physical width is owned by Lathe, not by the extension API.
+fn pin_label(name: &str, show_names: bool) -> String {
+    if show_names { ui::short(name, LABEL_CHARS) } else { String::new() }
+}
 
 pub fn render() -> api::Result<()> {
     let mut view=ViewBuilder::column();
     match storage::load() {
         Err(e)=>{view.toned_text(&ui::short(&e,500),TextStyle::Body,Tone::Error);view.button("refresh","Retry",None);},
         Ok(store)=>{
-            if store.pins.is_empty() {view.text("Pin configurations from Run Configurations.",TextStyle::Muted);}
+            if store.pins.is_empty() {view.text("No pins yet.",TextStyle::Muted);}
             else {
                 let pending=ui::pending().is_some();
                 view.scrolling(|v| {
@@ -17,7 +24,7 @@ pub fn render() -> api::Result<()> {
                         // The store validates pin references on load.
                         let Ok(p)=store.get(pin.profile_id) else {continue;};
                         let available=pin.action.available(p);
-                        let label=if store.pin_labels {ui::short(&p.label,32)}else{String::new()};
+                        let label=pin_label(&p.label,store.pin_labels);
                         v.push(NodeKind::Button(ButtonNode {
                             id:format!("pin-{}-{}",pin.action.key(),p.id), label,
                             icon:Some(pin.icon().into()),
@@ -57,4 +64,17 @@ fn handle(id:&str,event:&ViewEvent)->api::Result<()> {
 pub fn on_event(id:&str,event:&ViewEvent)->api::Result<()> {
     if let Err(e)=handle(id,event){api::show_notification(api::NotificationLevel::Error,&e)?;}
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compact_labels_keep_short_names_and_allow_icon_only() {
+        assert_eq!(pin_label("Go: cmd/A", true), "Go: cmd/A");
+        assert_eq!(pin_label("Go: cmd/A", false), "");
+        let label = pin_label("А very long configuration name", true);
+        assert_eq!(label.chars().count(), LABEL_CHARS);
+        assert!(label.ends_with('…'));
+    }
 }

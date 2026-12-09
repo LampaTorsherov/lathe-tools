@@ -71,3 +71,6 @@ Windows uses the existing windows-sys 0.59.0 Win32_UI_Controls_Dialogs feature: 
 
 ## Integrated Sidebar API audit
 Tagged Lathe v1.28.0 `crates/lathe_extension_api/wit/since_v0.2.0/lathe.wit` permits up to four registered panels per extension; panel ID equals view ID, dock left/right/bottom, the host exposes palette Toggle and groups same-side extension panels into tabs. No text rotation, custom font size, or external tool-window rail placement in these public nodes. `TextStyle::Heading` and `Tone::Accent` are supported by the pinned API; use native theme color and dividers. `update-view` keeps unattached views; callbacks include the view ID. `lathe_views.rs` allows 32 menu items, which covers the expanded profile context menu. Separate left/right view event routing keeps the prior right panel bridge lifecycle unchanged. No new APIs, grants, or native operations.
+
+## Final Sidebar/diagnostic polish
+Verified tagged v1.28.0 `crates/lathe_extension_api/src/lathe_extension_api.rs::register_panel` accepts only id/title/icon/dock. `crates/extensions_ui/src/lathe_panels.rs::default_size` fixes the shared left/right container default to 300 px; `lathe_view_renderer.rs` renders native Button with text and start icon. No per-panel size or rotated title control. Compact labels and manual dock resize are supported without modifying host state.

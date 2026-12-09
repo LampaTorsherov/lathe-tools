@@ -150,9 +150,10 @@ pub fn debug(p: &Profile) -> api::Result<()> {
             // It is still not an acknowledgement of native inventory readiness.
             crate::host::publish(&scenario)?;
             if crate::storage::load()?.get(p.id)? != p { return Err("Profile changed after publication; reopen Debug".into()); }
-            let _ = api::show_notification(api::NotificationLevel::Info, &format!("Select: {label}"));
+            // Do not show a success/debug trace over the native picker. The
+            // exact revision is visible there; keep the label on fallback.
             if let Err(e) = crate::host::open_debug() {
-                let _ = api::show_notification(api::NotificationLevel::Warning, &format!("Published {label}. Open native Debug Picker manually (Ctrl+Alt+Shift+F10). {e}"));
+                let _ = api::show_notification(api::NotificationLevel::Warning, &format!("Open Debug Picker (Ctrl+Alt+Shift+F10) and select {label}. {e}"));
             }
             Ok(())
         },

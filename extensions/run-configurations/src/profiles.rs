@@ -213,7 +213,7 @@ pub struct Store {
 
 impl Default for Store {
     fn default() -> Self {
-        Self { schema: SCHEMA, next_id: 1, active: None, profiles: Vec::new(), pins: Vec::new(), pin_labels: false }
+        Self { schema: SCHEMA, next_id: 1, active: None, profiles: Vec::new(), pins: Vec::new(), pin_labels: true }
     }
 }
 
@@ -350,7 +350,7 @@ mod tests {
         assert!(parse_store(r#"{"schema":1,"next_id":1,"active":null,"profiles":[]}"#).is_err());
         let empty=serde_json::to_value(Store::default()).unwrap();
         assert_eq!(empty["pins"],serde_json::json!([]));
-        assert_eq!(empty["pin_labels"],false);
+        assert_eq!(empty["pin_labels"],true);
     }
     #[test]
     fn empty_by_default() {

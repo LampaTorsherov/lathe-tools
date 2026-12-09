@@ -98,3 +98,8 @@ Install matching runner WASM and native bridge with updated install.ps1 and exac
 2. New store starts empty; create a Build/Run/Debug profile, pin an action, save/restart; JSON remains schema 1 and includes pins/pin_labels. Old private schema 2 or missing required pin fields fails without overwrite.
 3. Import all updated schema-1 fixtures through both editor and Windows picker; export selected simple and extended profiles, inspect schema 1, reimport with review and verify redaction dedup. Schema 2 and old tasks envelope reject without mutation.
 4. Check integrated Sidebar and native Debug regression, no SSH work yet.
+
+## Final local polish
+1. Existing schema-1 store/pins remain intact; if currently icons-only, enable names in More. New store defaults to icon-and-name pins. Long names are shortened with full tooltip; optional icons-only survives restart. Resize the left dock manually; no automatic width promise.
+2. Pin Run/Build/Debug launches the same action, no active selection change. Successful Debug opens native picker without a separate trace toast; fallback on bridge failure retains exact scenario label and manual shortcut. Clean Debug reports count, keeps review and backup behavior.
+3. Force an ordinary bridge failure (e.g. unavailable bridge in a test install): error is actionable, no process/native timings or raw JSON. Diagnostics shows last failure details; Benchmark/Capabilities still show technical data. Repeat Manage, import/export and Debug rotation. No new grants or reset required.

@@ -2,6 +2,8 @@
 
 ## 0.6.0 — experimental, acceptance pending
 
+- Default Sidebar to compact icon-and-name buttons; preserve existing presentation preference. Keep full tooltips. Native dock width remains host-controlled. Suppress routine bridge timing/error metadata and successful Debug selection toast; retain actionable errors, manual fallback and explicit diagnostics.
+
 - First supported profile schema is 1 (private and portable), including Build/Run/Debug and local pins. Remove pre-release schema migrations and standalone Sidebar crate, migration command and CI artifacts; reject schema 2 in WASM and native file dialogs. Explicit one-time test-data reset, no installer data deletion.
 
 - Accent-colored uppercase section headings and dividers separate runner editor General, Run, Build, Debug, Execution Context, Environment and Terminal; Build/Debug have explicit enable controls. Fix redacted reimport: empty incoming env/DAP option maps match existing profiles without changing stored values; nonempty differences stay distinct.
