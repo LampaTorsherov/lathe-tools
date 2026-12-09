@@ -90,3 +90,6 @@ User feedback and changes recorded in STATUS/CHANGELOG. New is panel-based (no n
 
 ### 0.6.0 panel LC correction (after UX)
 Single HWND is not a single workspace. User's closed dock reports Visible/shown=1/hidden=0 and successful 29 ms guard; manual F9 works but does not restore Manage. Use explicit Toggle (label honest about close-if-visible) for Manage and pending Resume, not global LC as proof of visibility. New/Edit/Import/Export from external commands use one-shot auto-reveal for last Hidden/no pending, otherwise explicit choice; panel-local Export does not request reveal. Global LC retained for diagnostics only/advisory auto-reveal, no forced retry, no native backend changes. See STATUS and SMOKE_TEST. Keep experiment/host-bridge and version 0.6.0; not released.
+
+### 0.6.0 narrow-dock editor correction (after panel recovery)
+User reports Remove still invisible in all argument editors, Add visible. Fix layout, not handler semantics: standalone vertical text buttons below each input in runner Run/Build/Debug and Sidebar; same treatment for env and advanced DAP options. No horizontal spacer or icon dependence for these actions. Keep version, bridge/grants and stores. See STATUS/SMOKE_TEST; not yet tested in Lathe.

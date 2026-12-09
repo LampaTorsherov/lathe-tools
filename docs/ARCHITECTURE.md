@@ -23,3 +23,5 @@ Runner: `profiles` (optional build/debug, legacy run, common execution context),
 
 ### Panel lifecycle boundary
 Host aggregate view attachment counts are not active-workspace visibility, even within one OS window. Keep them advisory; explicit native Toggle for Manage/Resume is independent of LC. External ambiguous reveals request user confirmation and never automatically retry. Native one-shot bridge, process guards and capability contract are unchanged.
+
+Editor layout refinement: argv, environment and advanced DAP option actions render as standalone vertical controls; draft generation and existing indexed event dispatch remain unchanged.

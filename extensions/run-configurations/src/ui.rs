@@ -109,9 +109,9 @@ fn field(v: &mut ViewBuilder,d:&Draft,key:&str,label:&str,value:&str,placeholder
 fn args_editor(v: &mut ViewBuilder,d:&Draft,scope:&str,args:&[String]) {
     v.text("Arguments (one value per field)",TextStyle::Muted);
     for (i,arg) in args.iter().enumerate() {
-        v.nested(true,|r| { r.text(&format!("Argument {}",i+1),TextStyle::Muted); r.spacer();
-            button(r,&d.id(&format!("remove-{scope}-arg-{i}")),"Remove",None,"Remove argument",false); });
+        v.text(&format!("Argument {}",i+1),TextStyle::Muted);
         v.text_input(&d.id(&format!("{scope}-arg-{i}")),arg,Some("Argument (empty allowed)"));
+        button(v,&d.id(&format!("remove-{scope}-arg-{i}")),&format!("Remove argument {}",i+1),None,"Remove argument",false);
     }
     button(v,&d.id(&format!("add-{scope}-arg")),"Add argument",Some("plus"),"Add argument",args.len()>=128);
 }
@@ -165,17 +165,22 @@ fn render_editor(v:&mut ViewBuilder,d:&Draft) {
             field(v,d,"mode","Mode",&debug.mode,"Optional adapter mode");
             args_editor(v,d,"debug",&debug.args);
             if p.build.is_some() && debug.request=="launch" { v.checkbox(&d.id("before-launch"),"Build before debugging",debug.before_launch); }
-            v.nested(true,|r|{r.text("Adapter options (advanced)",TextStyle::Muted).spacer();button(r,&d.id("add-option"),"Add option",Some("plus"),"Add typed DAP option",debug.options.len()>=64);});
+            v.text("Adapter options (advanced)",TextStyle::Muted);
             for (i,(k,val)) in debug.options.iter().enumerate() {
-                v.nested(true,|r| {r.text(&short(k,32),TextStyle::Body);r.spacer();button(r,&d.id(&format!("option-{i}")),&short(&val.to_string(),35),None,"Edit JSON value",false);button(r,&d.id(&format!("remove-option-{i}")),"Remove",None,"Remove option",false);});
+                v.text(&format!("Option {}: {}",i+1,short(k,32)),TextStyle::Body);
+                v.text(&short(&val.to_string(),80),TextStyle::Muted);
+                button(v,&d.id(&format!("option-{i}")),&format!("Edit option {}",i+1),None,"Edit JSON value",false);
+                button(v,&d.id(&format!("remove-option-{i}")),&format!("Remove option {}",i+1),None,"Remove option",false);
             }
+            button(v,&d.id("add-option"),"Add option",Some("plus"),"Add typed DAP option",debug.options.len()>=64);
         }
         v.divider().text("Execution context",TextStyle::Heading);
         field(v,d,"cwd","Working directory",p.cwd.as_deref().unwrap_or(""),"Current workspace (empty)");
         v.text("Environment",TextStyle::Heading);
         for (i,(key,val)) in p.env.iter().enumerate(){
-            v.nested(true,|r|{r.text(key,TextStyle::Muted);r.spacer();button(r,&d.id(&format!("remove-env-{i}")),"Remove",None,"Remove variable",false);});
+            v.text(key,TextStyle::Muted);
             v.text_input(&d.id(&format!("env-{i}")),val,Some("Value"));
+            button(v,&d.id(&format!("remove-env-{i}")),"Remove variable",None,"Remove variable",false);
         }
         v.text_input(&d.id("env-key"),&d.env_key,Some("New variable name"));
         button(v,&d.id("add-env"),"Add variable",Some("plus"),"Add environment variable",p.env.len()>=128);

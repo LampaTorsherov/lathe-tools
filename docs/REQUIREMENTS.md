@@ -33,3 +33,5 @@ Compact single-row reviewed exchange, explicit labeled argument count controls, 
 
 ### Panel recovery correction
 Native Toggle must remain usable from the status picker even when aggregate LC is stale. Manage and Resume are explicit Toggle actions, not guaranteed idempotent Show. For external reveal with uncertain visibility ask the user; preserve drafts and native fallback. No automatic repeat input. Do not claim per-workspace visibility from one OS window.
+
+Editor acceptance: all Add/Remove actions for argv and environment, and add/edit/remove for DAP options, must remain visible and operable in a narrow native dock. Prefer reliable standalone labeled buttons over horizontal rows that clip controls.

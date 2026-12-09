@@ -47,3 +47,6 @@ Follow current STATUS/SMOKE_TEST. User requested compact audited exchange, real 
 
 ## Aggregate LC correction (0.6.0)
 Never equate one Win32 HWND or global ViewShown/Hidden with current workspace panel visibility. Manage/Resume explicitly Toggle independent of stale LC; use honest labels. External reveal uses advisory Hidden/no pending or explicit user choice; no blind retry, no clearing drafts, no changes to native permissions. See current STATUS.
+
+## Narrow-dock editor correction (0.6.0)
+Use standalone labeled buttons for per-argument, environment and DAP option removal; do not put these in a horizontal label/spacer/button row. User screenshot confirms previous layout still hides Remove while Add is visible. Preserve draft event IDs, generation checks and stores; see STATUS and SMOKE_TEST.

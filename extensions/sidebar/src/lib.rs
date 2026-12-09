@@ -107,15 +107,17 @@ fn render_editor(v:&mut ViewBuilder,d:&Draft){
         field(v,d,"command","Executable",&t.command,"Executable, not a command line");
         v.text("Arguments",TextStyle::Heading);
         for (i,arg) in t.args.iter().enumerate(){
-            v.nested(true,|r| {r.text(&format!("Argument {}",i+1),TextStyle::Muted);r.spacer();r.button(&d.id(&format!("remove-arg-{i}")),"Remove",None);});
+            v.text(&format!("Argument {}",i+1),TextStyle::Muted);
             v.text_input(&d.id(&format!("arg-{i}")),arg,Some("Argument (empty allowed)"));
+            button(v,&d.id(&format!("remove-arg-{i}")),&format!("Remove argument {}",i+1),None,"Remove argument",false);
         }
         button(v,&d.id("add-arg"),"Add argument",Some("plus"),"Add argv element",t.args.len()>=128);
         v.divider();field(v,d,"cwd","Working directory",t.cwd.as_deref().unwrap_or(""),"Current workspace (empty)");
         v.text("Environment",TextStyle::Heading);
         for (i,(key,val)) in t.env.iter().enumerate(){
-            v.nested(true,|r| {r.text(key,TextStyle::Muted);r.spacer();r.button(&d.id(&format!("remove-env-{i}")),"Remove",None);});
+            v.text(key,TextStyle::Muted);
             v.text_input(&d.id(&format!("env-{i}")),val,Some("Value"));
+            button(v,&d.id(&format!("remove-env-{i}")),"Remove variable",None,"Remove variable",false);
         }
         v.text_input(&d.id("env-key"),&d.env_key,Some("New variable name"));
         button(v,&d.id("add-env"),"Add variable",Some("plus"),"Add environment variable",t.env.len()>=128);

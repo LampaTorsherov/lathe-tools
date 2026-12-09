@@ -48,3 +48,5 @@ Tagged `lathe_view_renderer.rs` renders TextInput with `.w_full()` even in a hor
 
 ### Aggregate LC correction
 Tagged `crates/extensions_ui/src/lathe_ui.rs::ExtensionViews::attach/detach` emits only the first attach and last detach per extension/view; no workspace ID. `active_workspace` selects a project inside MultiWorkspace. `lathe_panels.rs::toggle_in` closes the selected active panel or selects and focuses it otherwise. Native guard can prove one foreground OS window, not per-project dock visibility. Manage/Resume therefore explicitly Toggle; ambiguous reveal for external commands requires user choice. No new host APIs.
+
+Narrow-dock layout regression (0.6.0): use standalone text Button nodes in the column for argv/env removal and DAP option actions; do not rely on horizontal spacer/flex sizing or icon-only controls. Existing ViewEvent IDs and handlers unchanged.
