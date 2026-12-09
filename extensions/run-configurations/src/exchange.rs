@@ -26,6 +26,18 @@ impl From<&Profile> for Portable {
 }
 impl Portable {
     fn local(&self) -> Profile { Profile { id: 1, label: self.label.clone(), category: self.category.clone(), command: self.command.clone(), args: self.args.clone(), cwd: self.cwd.clone(), env: self.env.clone(), reveal: self.reveal, build: self.build.clone(), debug: self.debug.clone(), chain: self.chain } }
+    // Default portable exports intentionally omit sensitive maps. Treat an
+    // empty incoming map as redacted for matching only; never merge values.
+    fn matches_existing(&self, profile: &Profile) -> bool {
+        let mut existing = Self::from(profile);
+        if self.env.is_empty() { existing.env.clear(); }
+        if let Some(debug) = &self.debug {
+            if debug.options.is_empty() {
+                if let Some(existing_debug) = &mut existing.debug { existing_debug.options.clear(); }
+            }
+        }
+        existing == *self
+    }
     fn validate(&self) -> Result<(), String> {
         self.local().validate()?;
         if self.label.chars().any(char::is_control) { return Err("Invalid label".into()); }
@@ -50,6 +62,36 @@ pub fn parse(json: &str) -> Result<Vec<Portable>, String> {
     bundle.validate()?;
     Ok(bundle.profiles)
 }
+// Explicit migration of an exported legacy Sidebar file. The old extension
+// remains independently installable until the user verifies migration.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyTask {
+    label: String,
+    icon: String,
+    command: String,
+    #[serde(default)] args: Vec<String>,
+    #[serde(default)] cwd: Option<String>,
+    #[serde(default, deserialize_with = "exchange_ui::strict_env")] env: BTreeMap<String,String>,
+    #[serde(default)] reveal: Reveal,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyBundle { schema: u32, tasks: Vec<LegacyTask> }
+pub fn parse_legacy_sidebar(json: &str) -> Result<Vec<Portable>,String> {
+    if json.len()>MAX_BYTES {return Err("Exchange file exceeds 512 KiB".into());}
+    let bundle:LegacyBundle=serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e|format!("Invalid Sidebar exchange JSON: {e}"))?;
+    if bundle.schema!=1 || bundle.tasks.is_empty() || bundle.tasks.len()>MAX_PROFILES {return Err("Expected Sidebar schema 1 with 1–100 tasks".into());}
+    let mut entries=Vec::with_capacity(bundle.tasks.len());
+    for task in bundle.tasks {
+        if task.command.trim().is_empty() {return Err("Legacy task requires an executable".into());}
+        if !crate::profiles::PIN_ICONS.iter().any(|(key,_)|*key==task.icon.as_str() && *key!="tool_hammer") {return Err("Unknown legacy task icon".into());}
+        if serde_json::to_vec(&task).map_err(|e|e.to_string())?.len()>MAX_ENTRY {return Err("Entry exceeds 8 KiB".into());}
+        let entry=Portable{label:task.label,category:"Sidebar".into(),command:task.command,args:task.args,cwd:task.cwd,env:task.env,reveal:task.reveal,build:None,debug:None,chain:Chain::Separate};
+        entry.validate()?;entries.push(entry);
+    }
+    Ok(entries)
+}
 pub fn encode(entries: Vec<Portable>) -> Result<String, String> {
     let schema = if entries.iter().any(|p| p.build.is_some() || p.debug.is_some() || p.chain != Chain::Separate || p.category.is_empty()) { 2 } else { 1 };
     let bundle = Bundle { schema, profiles: entries };
@@ -64,7 +106,7 @@ pub fn merge(store: &Store, entries: &[Portable]) -> Result<(Store, usize), Stri
     let mut added = 0;
     for entry in entries {
         entry.validate()?;
-        if next.profiles.iter().any(|p| Portable::from(p) == *entry) { continue; }
+        if next.profiles.iter().any(|p| entry.matches_existing(p)) { continue; }
         next.save_profile(entry.local(), None)?;
         added += 1;
     }
@@ -88,7 +130,7 @@ mod tests {
         let entry = sample();
         let json = encode(vec![entry.clone()]).unwrap();
         assert_eq!(parse(&json).unwrap(), vec![entry]);
-        for field in ["\"id\"", "next_id", "active", "button_style"] { assert!(!json.contains(field)); }
+        for field in ["\"id\"", "next_id", "active", "button_style", "pins", "pin_labels", "profile_id"] { assert!(!json.contains(field)); }
     }
     #[test] fn merge_is_additive_and_skips_identical() {
         let entry = sample();
@@ -100,6 +142,34 @@ mod tests {
         assert_eq!(next.active, None);
         let (_, count) = merge(&next, &[entry]).unwrap();
         assert_eq!(count, 0);
+    }
+    #[test] fn redacted_duplicate_preserves_sensitive_values_and_id() {
+        let mut full = sample();
+        full.debug = Some(DebugSpec { adapter: "Delve".into(), options: BTreeMap::from([("token".into(), serde_json::json!("secret"))]), ..Default::default() });
+        let (mut original, _) = merge(&Store::default(), &[full.clone()]).unwrap();
+        original.select(1).unwrap();
+        original.set_pin(1,crate::profiles::PinAction::Run).unwrap();
+        let mut redacted = full.clone(); redacted.clear_env();
+        let (next, count) = merge(&original, &parse(&encode(vec![redacted.clone()]).unwrap()).unwrap()).unwrap();
+        assert_eq!(count, 0); assert_eq!(next, original);
+        let mut different_env = full.clone(); different_env.env.insert("MODE".into(), "prod".into());
+        assert_eq!(merge(&original, &[different_env]).unwrap().1, 1);
+        let mut different_options = full.clone(); different_options.debug.as_mut().unwrap().options.insert("token".into(), serde_json::json!("different"));
+        assert_eq!(merge(&original, &[different_options]).unwrap().1, 1);
+        let mut different_command = redacted.clone(); different_command.command = "other".into();
+        assert_eq!(merge(&original, &[different_command]).unwrap().1, 1);
+        let (empty_store, _) = merge(&Store::default(), &[redacted]).unwrap();
+        assert_eq!(merge(&empty_store, &[full]).unwrap().1, 1);
+    }
+    #[test] fn legacy_sidebar_conversion_is_explicit_and_never_arms_or_pins() {
+        let text=r#"{"schema":1,"tasks":[{"label":"Legacy","icon":"terminal","command":"example","args":["a b",""],"cwd":null,"env":{"MODE":"dev"},"reveal":"never"}]}"#;
+        assert!(parse(text).is_err());
+        let entries=parse_legacy_sidebar(text).unwrap();
+        assert_eq!(entries[0].category,"Sidebar");assert_eq!(entries[0].args,vec!["a b",""]);assert_eq!(entries[0].env["MODE"],"dev");assert_eq!(entries[0].reveal,Reveal::Never);
+        let (next,count)=merge(&Store::default(),&entries).unwrap();assert_eq!(count,1);assert!(next.active.is_none());assert!(next.pins.is_empty());
+        assert!(parse_legacy_sidebar(&text.replace("terminal","invalid")).is_err());
+        assert!(parse_legacy_sidebar(&text.replace("example","")).is_err());
+        assert_eq!(merge(&next,&entries).unwrap().1,0);
     }
     #[test] fn capacity_failure_does_not_change_original() {
         let mut original = Store::default();

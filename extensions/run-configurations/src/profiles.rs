@@ -165,6 +165,41 @@ impl Profile {
     }
 }
 
+/// A pin is a local reference and an explicit launch action, never a copy of
+/// a profile or a command. An edited profile can disable its pinned action;
+/// keep the pin but refuse launch until the user changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PinAction { Run, Build, Debug }
+impl PinAction {
+    pub const ALL: [Self; 3] = [Self::Run, Self::Debug, Self::Build];
+    pub fn key(self) -> &'static str { match self { Self::Run=>"run",Self::Build=>"build",Self::Debug=>"debug" } }
+    pub fn label(self) -> &'static str { match self { Self::Run=>"Run",Self::Build=>"Build",Self::Debug=>"Debug" } }
+    pub fn icon(self) -> &'static str { match self { Self::Run=>"play_filled",Self::Build=>"tool_hammer",Self::Debug=>"debug" } }
+    pub fn parse(key: &str) -> Result<Self,String> { Self::ALL.into_iter().find(|a| a.key()==key).ok_or_else(|| "Unknown pin action".into()) }
+    pub fn available(self, p: &Profile) -> bool { match self { Self::Run=>p.can_run(),Self::Build=>p.build.is_some(),Self::Debug=>p.debug.is_some() } }
+}
+pub const PIN_ICONS: &[(&str, &str)] = &[
+    ("play_filled", "Run"), ("terminal", "Terminal"), ("bolt_filled", "Lightning"),
+    ("box", "Package"), ("archive", "Archive"), ("code", "Code"),
+    ("check", "Check"), ("list_todo", "Checklist"), ("debug", "Debug tool"),
+    ("folder", "Folder"), ("cloud_download", "Download"), ("arrow_up", "Up"),
+    ("settings", "Settings"), ("command", "Command"), ("clock", "Clock"),
+    ("tool_hammer", "Build"),
+];
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    pub profile_id: u64,
+    pub action: PinAction,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub icon: Option<String>,
+}
+impl Pin {
+    pub fn icon(&self) -> &str { self.icon.as_deref().unwrap_or_else(||self.action.icon()) }
+}
+fn is_false(value: &bool) -> bool { !*value }
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Store {
@@ -172,11 +207,15 @@ pub struct Store {
     pub next_id: u64,
     pub active: Option<u64>,
     pub profiles: Vec<Profile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<Pin>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pin_labels: bool,
 }
 
 impl Default for Store {
     fn default() -> Self {
-        Self { schema: 1, next_id: 1, active: None, profiles: Vec::new() }
+        Self { schema: 1, next_id: 1, active: None, profiles: Vec::new(), pins: Vec::new(), pin_labels: false }
     }
 }
 
@@ -198,6 +237,34 @@ impl Store {
         if self.active.is_some_and(|id| !ids.contains(&id)) {
             return Err("Active profile no longer exists".into());
         }
+        let mut pinned = BTreeSet::new();
+        for pin in &self.pins {
+            if !ids.contains(&pin.profile_id) || !pinned.insert(pin.profile_id) { return Err("Invalid or duplicate pinned profile".into()); }
+            if pin.icon.as_ref().is_some_and(|icon| !PIN_ICONS.iter().any(|(key,_)|*key==icon.as_str())) { return Err("Unknown pin icon".into()); }
+        }
+        Ok(())
+    }
+
+    pub fn pin(&self, id: u64) -> Option<&Pin> { self.pins.iter().find(|p| p.profile_id == id) }
+    pub fn set_pin(&mut self, id: u64, action: PinAction) -> Result<(), String> {
+        if !action.available(self.get(id)?) { return Err("Action is unavailable for this profile".into()); }
+        if let Some(pin) = self.pins.iter_mut().find(|p| p.profile_id==id) { pin.action=action; }
+        else { self.pins.push(Pin{profile_id:id, action, icon:None}); }
+        Ok(())
+    }
+    pub fn set_pin_icon(&mut self, id: u64, icon: Option<String>) -> Result<(), String> {
+        if icon.as_ref().is_some_and(|icon| !PIN_ICONS.iter().any(|(key,_)|*key==icon.as_str())) { return Err("Unknown pin icon".into()); }
+        let pin=self.pins.iter_mut().find(|p|p.profile_id==id).ok_or("Profile is not pinned")?;
+        pin.icon=icon; Ok(())
+    }
+    pub fn unpin(&mut self, id: u64) -> Result<(), String> {
+        let index = self.pins.iter().position(|p|p.profile_id==id).ok_or("Profile is not pinned")?;
+        self.pins.remove(index); Ok(())
+    }
+    pub fn move_pin(&mut self, id: u64, up: bool) -> Result<(), String> {
+        let index = self.pins.iter().position(|p|p.profile_id==id).ok_or("Profile is not pinned")?;
+        let other = if up { index.checked_sub(1) } else { index.checked_add(1).filter(|i|*i<self.pins.len()) };
+        if let Some(other) = other { self.pins.swap(index,other); }
         Ok(())
     }
 
@@ -242,6 +309,7 @@ impl Store {
     pub fn remove(&mut self, id: u64) -> Result<(), String> {
         let index = self.profiles.iter().position(|p| p.id == id).ok_or("Profile no longer exists")?;
         self.profiles.remove(index);
+        self.pins.retain(|p|p.profile_id!=id);
         // Do not silently arm a different executable after deleting the active profile.
         if self.active == Some(id) {
             self.active = None;
@@ -320,6 +388,32 @@ mod tests {
         assert!(s.save_profile(Profile::blank(), None).is_err());
         assert!(s.remove(999).is_err());
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn pins_reference_live_profiles_and_preserve_order() {
+        let mut s=Store::default();
+        let a=s.save_profile(profile("A"),None).unwrap();
+        let b=s.save_profile(profile("B"),None).unwrap();
+        assert!(s.set_pin(a,PinAction::Debug).is_err());
+        s.set_pin(a,PinAction::Run).unwrap(); s.set_pin(b,PinAction::Run).unwrap();
+        s.set_pin(a,PinAction::Run).unwrap(); assert_eq!(s.pins.len(),2);
+        s.move_pin(b,true).unwrap(); assert_eq!(s.pins[0].profile_id,b);
+        let mut p=s.get(a).unwrap().clone(); p.label="Renamed".into(); p.command.clear(); p.build=Some(BuildSpec{command:"build".into(),args:vec![]});
+        s.save_profile(p,Some(a)).unwrap(); assert!(!s.pin(a).unwrap().action.available(s.get(a).unwrap()));
+        s.set_pin(a,PinAction::Build).unwrap(); s.pin_labels=true;
+        assert_eq!(s.pin(a).unwrap().icon(),"tool_hammer");
+        s.set_pin_icon(a,Some("code".into())).unwrap(); assert_eq!(s.pin(a).unwrap().icon(),"code");
+        assert!(s.set_pin_icon(a,Some("invalid-icon".into())).is_err());
+        assert_eq!(parse_store(&serde_json::to_string(&s).unwrap()).unwrap(),s);
+        s.remove(a).unwrap(); assert!(s.pin(a).is_none());
+        s.unpin(b).unwrap(); assert!(s.pins.is_empty()); assert!(s.get(b).is_ok());
+    }
+    #[test]
+    fn dangling_and_duplicate_pins_rejected() {
+        let mut s=Store::default(); let id=s.save_profile(profile("A"),None).unwrap();
+        s.set_pin(id,PinAction::Run).unwrap(); let pin=s.pins[0].clone(); s.pins.push(pin);
+        assert!(s.validate().is_err()); s.pins.pop(); s.pins[0].profile_id=999; assert!(s.validate().is_err());
     }
 
     #[test]

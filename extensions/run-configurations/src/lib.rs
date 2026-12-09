@@ -9,6 +9,7 @@ mod exchange_ui;
 mod ui;
 mod host;
 mod execution;
+mod sidebar;
 use profiles::Store;
 const PANEL: &str = "run-configurations";
 
@@ -22,7 +23,7 @@ fn update_status(store: &Store) -> api::Result<()> {
 fn refresh_status()->api::Result<()> {
     match storage::load(){Ok(s)=>update_status(&s),Err(_)=>api::set_status_item(Some(&StatusItem{label:"Run: Storage error".into(),icon:Some("chevron_up_down".into()),tooltip:Some("Open Run Configurations to inspect the error".into()),tone:Tone::Error}))}
 }
-fn refresh()->api::Result<()> { let s=refresh_status();let v=ui::render();s.and(v) }
+fn refresh()->api::Result<()> { let s=refresh_status();let v=ui::render();let b=sidebar::render();s.and(v).and(b) }
 fn show_panel()->api::Result<()> { refresh()?;host::reveal_panel() }
 // Explicit native Toggle is independent of the global LC, even during a draft.
 fn toggle_panel()->api::Result<()> { let update=refresh();host::toggle_panel().and(update) }
@@ -62,17 +63,18 @@ struct Runner;
 impl zed::Extension for Runner {
     fn new()->Self {
         api::register_panel(PANEL,"Run Configurations",Some("play_filled"),DockSide::Right).expect("register panel");
+        api::register_panel(sidebar::PANEL,"Sidebar",Some("bolt_filled"),DockSide::Left).expect("register Sidebar");
         for (id,title,handler) in [
             ("pick-profile","Run or Select Profile",pick_profile as fn()->api::Result<()>),
             ("run-active","Run Active Profile",run_active),("build-active","Build Active Profile",build_active),("debug-active","Debug Active Profile",debug_active),
             ("edit-active","Edit Active Profile",edit_active),("new-profile","New Configuration",new_profile),("manage","Manage Configurations (Toggle Panel)",toggle_panel),
-            ("import-file","Import from Active File",ui::import_file),("export","Export Profiles",ui::begin_export),("refresh","Refresh",refresh),
+            ("import-file","Import from Active File",ui::import_file),("import-legacy-sidebar","Import Legacy Sidebar from Active File",ui::import_legacy_sidebar),("export","Export Profiles",ui::begin_export),("refresh","Refresh",refresh),
             ("cancel-pending","Cancel Pending Operation",ui::cancel_pending),("open-last-export","Open Last Export (Local Window)",ui::open_last_export),
             ("cleanup-debug","Clean Generated Debug Scenarios",host::cleanup_debug),
             ("bridge-capabilities","Host Bridge: Capabilities",host::capabilities),("bridge-diagnostics","Host Bridge: Diagnostics",host::report),("bridge-ping","Host Bridge: Benchmark",host::startup),
         ] {api::register_command(id,title,handler).expect("register command");}
-        api::on_surface_event(|event|match event{SurfaceEvent::ViewShown(id) if id==PANEL=>{host::shown();refresh()},SurfaceEvent::ViewHidden(id) if id==PANEL=>{host::hidden();Ok(())},SurfaceEvent::StatusItemClicked=>match pick_profile(){Ok(())=>Ok(()),Err(e)=>api::show_notification(api::NotificationLevel::Error,&e)},_=>Ok(())});
-        api::on_view_event(|view,id,event:&ViewEvent|if view==PANEL{ui::on_event(id,event)}else{Ok(())});
+        api::on_surface_event(|event|match event{SurfaceEvent::ViewShown(id) if id==PANEL=>{host::shown();refresh()},SurfaceEvent::ViewHidden(id) if id==PANEL=>{host::hidden();Ok(())},SurfaceEvent::ViewShown(id) if id==sidebar::PANEL=>sidebar::render(),SurfaceEvent::StatusItemClicked=>match pick_profile(){Ok(())=>Ok(()),Err(e)=>api::show_notification(api::NotificationLevel::Error,&e)},_=>Ok(())});
+        api::on_view_event(|view,id,event:&ViewEvent|if view==PANEL{ui::on_event(id,event)}else if view==sidebar::PANEL{sidebar::on_event(id,event)}else{Ok(())});
         let _=refresh_status();Self
     }
 }

@@ -2,6 +2,9 @@
 
 ## 0.6.0 — experimental, acceptance pending
 
+- Accent-colored uppercase section headings and dividers separate runner editor General, Run, Build, Debug, Execution Context, Environment and Terminal; Build/Debug have explicit enable controls. Fix redacted reimport: empty incoming env/DAP option maps match existing profiles without changing stored values; nonempty differences stay distinct.
+- Runner registers a second native left-dock Sidebar, with ordered references to stable profile IDs, explicit Run/Build/Debug pin actions, configurable icon and optional names. Pin mutations never execute, disabled actions remain disabled after profile edits, deleting a profile removes its pin. Portable exchange excludes pins. Explicit reviewed legacy Sidebar export conversion; old standalone extension remains temporarily for migration. No new grants or native bridge changes.
+
 - Windows portable Run Configurations export uses guarded native Save As, explicit new JSON destination, no overwrite, retained selections on cancel/error and explicit local last-export open. One exact export-dialog grant. Unix, Sidebar and native Debug JSON export unchanged.
 
 - Mark active profile with a check instead of partial background, preserve aligned row buttons and context menu. Shorten Debug publication confirmation and selection toast, retain exact revision identity. Correct panel Import and More: guarded user-operated Windows JSON file chooser, compact JSON paste on Unix, unchanged active-editor palette import and reviewed commit. New exact Windows import-dialog grant; no generic path input, store or execution changes.

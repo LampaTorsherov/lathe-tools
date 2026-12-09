@@ -1,4 +1,4 @@
-use crate::{exchange, exchange_ui::{self, Action, Pending, Session}, execution, host, PANEL, pick_profile, profiles::{BuildSpec, Chain, DebugSpec, MAX_PROFILES, Profile, Reveal, Store}, refresh_status, storage};
+use crate::{exchange, exchange_ui::{self, Action, Pending, Session}, execution, host, PANEL, pick_profile, profiles::{BuildSpec, Chain, DebugSpec, MAX_PROFILES, PIN_ICONS, PinAction, Profile, Reveal, Store}, storage};
 use lathe_extension_api::{self as api, ButtonNode, Disclosure, NodeKind, PickItem, TextStyle, Tone, ViewBuilder, ViewEvent};
 use std::{cell::{Cell, RefCell}, collections::BTreeSet};
 
@@ -56,15 +56,20 @@ pub fn render() -> api::Result<()> {
     api::update_view(PANEL,&view.build())
 }
 
-fn profile_menu(p: &Profile) -> Vec<(&'static str,&'static str)> {
+fn profile_menu(p: &Profile, store: &Store) -> Vec<(&'static str,&'static str)> {
     let mut menu=vec![("edit","Edit"),("select","Set active")];
     if p.can_run() { menu.push(("run","Run")); }
     if p.debug.is_some() { menu.push(("debug","Debug")); }
     if p.build.is_some() { menu.push(("build","Build")); }
+    if let Some(index)=store.pins.iter().position(|pin|pin.profile_id==p.id) {
+        menu.extend([("pin","Change pinned action"),("pin-icon","Change pin icon"),("unpin","Unpin from Sidebar")]);
+        if index>0 {menu.push(("pin-up","Move pin up"));}
+        if index+1<store.pins.len() {menu.push(("pin-down","Move pin down"));}
+    } else { menu.push(("pin","Pin to Sidebar")); }
     menu.extend([("copy","Duplicate"),("export","Export"),("delete","Delete")]);
     menu
 }
-fn tree_profile(v: &mut ViewBuilder, p: &Profile, active: bool, indent: u8) {
+fn tree_profile(v: &mut ViewBuilder, p: &Profile, store: &Store, active: bool, indent: u8) {
     // The host cannot paint a Row as selected or embed buttons in ListItem.
     // Do not paint only the label: a check marks the active profile while
     // the trailing actions remain aligned. Full name remains in the tooltip.
@@ -72,9 +77,9 @@ fn tree_profile(v: &mut ViewBuilder, p: &Profile, active: bool, indent: u8) {
         let mut row = api::list_row(&format!("select-{}",p.id),&short(&p.label,32),None);
         row.indent=indent; row.selected=false;
         row.icon=Some(if active { "check" } else if p.debug.is_some() { "debug" } else if p.can_run() { "terminal" } else { "tool_hammer" }.into());
-        row.tooltip=Some(format!("{}{}",p.label,if active {" · Active"}else{""}));
+        row.tooltip=Some(format!("{}{}{}",p.label,if active {" · Active"}else{""},if store.pin(p.id).is_some(){" · Pinned"}else{""}));
         r.push(NodeKind::ListItem(row));
-        r.menu(&profile_menu(p));
+        r.menu(&profile_menu(p,store));
         r.spacer();
         button(r,&format!("edit-{}",p.id),"",Some("pencil"),"Edit",false);
         button(r,&format!("delete-{}",p.id),"",Some("close"),"Delete",false);
@@ -105,13 +110,13 @@ fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {
     }).divider();
     if store.profiles.is_empty() { v.text("Create a configuration with +.",TextStyle::Muted); }
     v.scrolling(|v| {
-        for p in store.profiles.iter().filter(|p|p.category.is_empty()) { tree_profile(v,p,store.active==Some(p.id),0); }
+        for p in store.profiles.iter().filter(|p|p.category.is_empty()) { tree_profile(v,p,store,store.active==Some(p.id),0); }
         for (i,cat) in store.categories().into_iter().filter(|c|!c.is_empty()).enumerate() {
             let collapsed=ui.collapsed.contains(cat);
             let mut item=api::list_row(&format!("group-{i}"),cat,None);
             item.disclosure=if collapsed {Disclosure::Collapsed}else{Disclosure::Expanded}; item.icon=Some("folder".into());
             v.push(NodeKind::ListItem(item));
-            if !collapsed { for p in store.profiles.iter().filter(|p|p.category==cat) { tree_profile(v,p,store.active==Some(p.id),1); } }
+            if !collapsed { for p in store.profiles.iter().filter(|p|p.category==cat) { tree_profile(v,p,store,store.active==Some(p.id),1); } }
         }
     }).divider();
     v.nested(true,|r| {
@@ -133,6 +138,10 @@ fn args_editor(v: &mut ViewBuilder,d:&Draft,scope:&str,args:&[String]) {
         button(v,&d.id(&format!("remove-{scope}-arg-{i}")),&format!("Remove argument {}",i+1),None,"Remove argument",false);
     }
     button(v,&d.id(&format!("add-{scope}-arg")),"Add argument",Some("plus"),"Add argument",args.len()>=128);
+}
+fn section(v: &mut ViewBuilder, title: &str) {
+    v.divider();
+    v.toned_text(title,TextStyle::Heading,Tone::Accent);
 }
 fn render_editor(v:&mut ViewBuilder,d:&Draft) {
     let p=&d.profile;
@@ -164,19 +173,22 @@ fn render_editor(v:&mut ViewBuilder,d:&Draft) {
     }
     v.text("Enter applies a text field immediately. Review before saving.",TextStyle::Muted);
     v.scrolling(|v| {
+        section(v,"GENERAL");
         field(v,d,"label","Name",&p.label,"Configuration name");
         field(v,d,"category","Category",&p.category,"Optional; empty = root");
-        v.divider().text("Run",TextStyle::Heading);
+        section(v,"RUN");
         field(v,d,"command","Executable",&p.command,"Empty disables Run");
         args_editor(v,d,"run",&p.args);
-        v.divider().checkbox(&d.id("build-enabled"),"Build",p.build.is_some());
+        section(v,"BUILD");
+        v.checkbox(&d.id("build-enabled"),"Enable Build",p.build.is_some());
         if let Some(b)=&p.build {
             field(v,d,"build-command","Build executable",&b.command,"Executable");
             args_editor(v,d,"build",&b.args);
             v.text("Before Run (target OS)",TextStyle::Muted).select(&d.id("chain"),Chain::OPTIONS,Some(p.chain.key()));
             v.text("Build always runs independently; choose Build first to also build when running the executable.",TextStyle::Muted);
         }
-        v.divider().checkbox(&d.id("debug-enabled"),"Debug",p.debug.is_some());
+        section(v,"DEBUG");
+        v.checkbox(&d.id("debug-enabled"),"Enable Debug",p.debug.is_some());
         if let Some(debug)=&p.debug {
             field(v,d,"adapter","DAP adapter",&debug.adapter,"e.g. Delve, CodeLLDB");
             v.select(&d.id("request"),&[("launch","Launch"),("attach","Attach")],Some(&debug.request));
@@ -193,9 +205,9 @@ fn render_editor(v:&mut ViewBuilder,d:&Draft) {
             }
             button(v,&d.id("add-option"),"Add option",Some("plus"),"Add typed DAP option",debug.options.len()>=64);
         }
-        v.divider().text("Execution context",TextStyle::Heading);
+        section(v,"EXECUTION CONTEXT");
         field(v,d,"cwd","Working directory",p.cwd.as_deref().unwrap_or(""),"Current workspace (empty)");
-        v.text("Environment",TextStyle::Heading);
+        section(v,"ENVIRONMENT");
         for (i,(key,val)) in p.env.iter().enumerate(){
             v.text(key,TextStyle::Muted);
             v.text_input(&d.id(&format!("env-{i}")),val,Some("Value"));
@@ -203,7 +215,8 @@ fn render_editor(v:&mut ViewBuilder,d:&Draft) {
         }
         v.text_input(&d.id("env-key"),&d.env_key,Some("New variable name"));
         button(v,&d.id("add-env"),"Add variable",Some("plus"),"Add environment variable",p.env.len()>=128);
-        v.text("Terminal",TextStyle::Muted).select(&d.id("reveal"),Reveal::OPTIONS,Some(p.reveal.key()));
+        section(v,"TERMINAL");
+        v.select(&d.id("reveal"),Reveal::OPTIONS,Some(p.reveal.key()));
         v.text("Common cwd/env apply to all phases. Env and DAP options are plaintext. For SSH leave cwd empty unless compatible with the host.",TextStyle::Muted);
     });
     v.nested(true,|r|{r.button(&d.id("cancel"),"Cancel",None).spacer().button(&d.id("review"),"Review & Save",Some("check"));});
@@ -343,13 +356,35 @@ fn profile_action(store:&mut Store,id:u64,action:&str)->api::Result<()> {
         "run"=>execution::run(&p)?,"debug"=>execution::debug(&p)?,"build"=>execution::build(&p)?,
         "edit"=>begin_edit(p)?,
         "more"=>{
-            let items=profile_menu(&p).into_iter().map(|(id,label)|PickItem{id:id.into(),label:label.into(),detail:None}).collect::<Vec<_>>();
+            let items=profile_menu(&p,store).into_iter().map(|(id,label)|PickItem{id:id.into(),label:label.into(),detail:None}).collect::<Vec<_>>();
             if let Some(choice)=api::quick_pick(&format!("Actions for {}",p.label),&items)? {
                 let mut latest=storage::load()?;
                 if latest.get(id)?!=&p{return Err("Configuration changed; reopen actions".into());}
                 return profile_action(&mut latest,id,&choice);
             }
         },
+        "pin"=>{
+            let old=store.pin(id).cloned();
+            let items=PinAction::ALL.into_iter().filter(|a|a.available(&p)).map(|a|PickItem{id:a.key().into(),label:a.label().into(),detail:Some(if old.as_ref().is_some_and(|pin|pin.action==a){"Current pinned action"}else{"Pin this action"}.into())}).collect::<Vec<_>>();
+            if let Some(choice)=api::quick_pick(&format!("Pin: {}",short(&p.label,60)),&items)? {
+                let mut latest=storage::load()?;
+                if latest.get(id)?!=&p || latest.pin(id)!=old.as_ref() {return Err("Configuration or pin changed; reopen actions".into());}
+                latest.set_pin(id,PinAction::parse(&choice)?)?;storage::save(&latest)?;
+                notice("Pinned to Sidebar".into());
+            }
+        },
+        "pin-icon"=>{
+            let old=store.pin(id).cloned().ok_or("Profile is not pinned")?;
+            let mut items=vec![PickItem{id:"default".into(),label:"Action icon (default)".into(),detail:None}];
+            items.extend(PIN_ICONS.iter().map(|(key,label)|PickItem{id:(*key).into(),label:(*label).into(),detail:Some((*key).into())}));
+            if let Some(choice)=api::quick_pick(&format!("Sidebar icon: {}",short(&p.label,60)),&items)? {
+                let mut latest=storage::load()?;
+                if latest.get(id)?!=&p || latest.pin(id)!=Some(&old) {return Err("Configuration or pin changed; reopen actions".into());}
+                latest.set_pin_icon(id,if choice=="default"{None}else{Some(choice)})?;storage::save(&latest)?;
+            }
+        },
+        "unpin"=>{store.unpin(id)?;storage::save(store)?;},
+        "pin-up"|"pin-down"=>{store.move_pin(id,action=="pin-up")?;storage::save(store)?;},
         "copy"=>{if store.profiles.len()>=MAX_PROFILES{return Err("Profile limit reached".into());}let mut p=p;p.id=0;p.label=format!("{} copy",short(&p.label,74));start_draft(p,None)?;},
         "delete"=>{let items=[PickItem{id:"cancel".into(),label:"Cancel".into(),detail:None},PickItem{id:"delete".into(),label:"Delete configuration".into(),detail:Some(p.label.clone())}];if api::quick_pick("Delete configuration?",&items)?.as_deref()==Some("delete"){let mut latest=storage::load()?;if latest.get(id)?!=&p{return Err("Configuration changed".into());}latest.remove(id)?;storage::save(&latest)?;}},
         "export"=>start_export(vec![exchange::Portable::from(&p)])?,
@@ -362,6 +397,7 @@ fn panel_actions()->api::Result<()> {
         PickItem{id:"export".into(),label:"Export Profiles".into(),detail:None},
         PickItem{id:"cleanup".into(),label:"Clean Generated Debug Scenarios".into(),detail:None},
         PickItem{id:"refresh".into(),label:"Refresh".into(),detail:None},
+        PickItem{id:"pin-labels".into(),label:if storage::load()?.pin_labels{"Sidebar: icons only".into()}else{"Sidebar: icons and names".into()},detail:None},
         PickItem{id:"capabilities".into(),label:"Host Bridge: Capabilities".into(),detail:None},
         PickItem{id:"diagnostics".into(),label:"Host Bridge: Diagnostics".into(),detail:None},
         PickItem{id:"benchmark".into(),label:"Host Bridge: Benchmark".into(),detail:None},
@@ -373,6 +409,7 @@ fn panel_actions()->api::Result<()> {
         Some("import")=>import_panel(),Some("export")=>prepare_export(),
         Some("cleanup")=>host::cleanup_debug(),Some("open-last-export")=>open_last_export(),
         Some("capabilities")=>host::capabilities(),Some("diagnostics")=>host::report(),Some("benchmark")=>host::startup(),
+        Some("pin-labels")=>{let mut store=storage::load()?;store.pin_labels=!store.pin_labels;storage::save(&store)},
         Some("refresh")|None=>Ok(()),_=>Err("Unknown panel action".into()),
     }
 }
@@ -392,7 +429,7 @@ fn main_event(id:&str,event:&ViewEvent)->api::Result<()> {
 pub fn on_event(id:&str,event:&ViewEvent)->api::Result<()> {
     let result=if id.starts_with("exchange-"){exchange_event(id,event).map(|_|true)}else if id.starts_with("draft-"){edit_event(id,event)}else{main_event(id,event).map(|_|true)};
     match result {Ok(false)=>return Ok(()),Ok(true)=>{},Err(e)=>{api::show_notification(api::NotificationLevel::Error,&e)?;return Ok(());}};
-    refresh_status().and(render())
+    crate::refresh()
 }
 
 fn prepare_import_text(text:&str)->api::Result<()> {
@@ -419,6 +456,13 @@ fn prepare_import()->api::Result<()> {
     prepare_import_text(&buffer.text)
 }
 pub fn import_file()->api::Result<()> {prepare_import()?;crate::refresh()?;host::reveal_panel()}
+pub fn import_legacy_sidebar()->api::Result<()> {
+    ensure_no_draft()?;storage::load()?;
+    let buffer=api::active_buffer()?.ok_or("Open the legacy Sidebar export JSON in a text editor")?;
+    let entries=exchange::parse_legacy_sidebar(&buffer.text)?;
+    UI.with(|u|u.borrow_mut().exchange=Some(Session::new(entries,true)));
+    crate::refresh()?;host::reveal_panel()
+}
 fn start_export(entries:Vec<exchange::Portable>)->api::Result<()> {if entries.is_empty(){return Err("Nothing to export".into());}UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,false));});Ok(())}
 fn prepare_export()->api::Result<()>{ensure_no_draft()?;let store=storage::load()?;start_export(store.profiles.iter().map(exchange::Portable::from).collect())}
 pub fn begin_export()->api::Result<()>{prepare_export()?;crate::refresh()?;host::reveal_panel()}
@@ -432,7 +476,7 @@ fn exchange_event(id:&str,event:&ViewEvent)->api::Result<()> {
             let msg=if session.importing {
                 let(next,count)=exchange::merge(&storage::load()?,&entries)?;
                 if count>0 { storage::save(&next)?; }
-                format!("Imported {count}; skipped {} identical. Nothing executed.",entries.len()-count)
+                format!("Imported {count}; skipped {} existing. Nothing executed.",entries.len()-count)
             } else if matches!(zed_extension_api::current_platform().0, zed_extension_api::Os::Windows) {
                 let text=exchange::encode(entries)?;
                 let Some(path)=host::choose_export_file(&text)? else { return Ok(()); };
