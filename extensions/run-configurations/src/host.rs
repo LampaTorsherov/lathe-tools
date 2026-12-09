@@ -157,6 +157,57 @@ mod import_tests {
         }
     }
 }
+// The bridge receives only a fixed operation; the destination is chosen in
+// its native dialog. Stage a bounded, already validated portable snapshot.
+pub fn choose_export_file(text: &str) -> api::Result<Option<String>> {
+    use std::{fs, io::Write};
+    const PATH: &str = "export-dialog-request.json";
+    if text.len() > crate::exchange_ui::MAX_BYTES { return Err("Exchange file exceeds 512 KiB".into()); }
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(PATH)
+        .map_err(|e| format!("Stage export: {e}; if a prior export was interrupted, remove {PATH} from the runner work directory with Lathe closed"))?;
+    let written = file.write_all(text.as_bytes()).and_then(|_| file.flush());
+    drop(file);
+    let result = match written {
+        Ok(()) => call("export-dialog").and_then(|(_, reply)| export_destination(&reply)),
+        Err(e) => Err(format!("Stage export: {e}")),
+    };
+    if let Err(e) = fs::remove_file(PATH) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            let _ = api::show_notification(api::NotificationLevel::Warning, "Could not remove temporary export snapshot; remove export-dialog-request.json from the runner work directory with Lathe closed.");
+        }
+    }
+    result
+}
+fn export_destination(reply: &Value) -> api::Result<Option<String>> {
+    let data = &reply["data"];
+    match data["cancelled"].as_bool() {
+        Some(true) if data.get("path").is_none() => Ok(None),
+        Some(false) => {
+            let path = data["path"].as_str().ok_or("Save dialog returned no destination")?;
+            let b = path.as_bytes();
+            let absolute = path.starts_with("//") || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/');
+            if !absolute || !path.to_ascii_lowercase().ends_with(".json") || path.chars().any(char::is_control) {
+                return Err("Invalid export destination in bridge reply".into());
+            }
+            Ok(Some(path.to_owned()))
+        }
+        _ => Err("Invalid export dialog reply".into()),
+    }
+}
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn explicit_cancel_or_absolute_json_destination() {
+        assert_eq!(export_destination(&json!({"data":{"cancelled":true}})).unwrap(), None);
+        let path = "C:/Users/Test/配置 test.JSON";
+        assert_eq!(export_destination(&json!({"data":{"cancelled":false,"path":path}})).unwrap(), Some(path.into()));
+        for data in [json!({}), json!({"cancelled":false}), json!({"cancelled":true,"path":path}), json!({"cancelled":false,"path":"relative.json"}), json!({"cancelled":false,"path":"C:/file.txt"})] {
+            assert!(export_destination(&json!({"data":data})).is_err());
+        }
+    }
+}
 pub fn open_debug() -> api::Result<()> { execute("debug-picker", false) }
 pub fn publish(scenario: &Value) -> api::Result<bool> {
     use std::{fs, io::Write};

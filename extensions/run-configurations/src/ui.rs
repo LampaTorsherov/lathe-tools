@@ -14,12 +14,14 @@ struct Draft {
 }
 #[derive(Clone)]
 struct GoPreset { package: String, output: String, target: String }
+#[derive(Clone)]
+enum ExportLocation { Work(String), Selected(String) }
 #[derive(Default)]
 struct Ui {
     draft: Option<Draft>,
     collapsed: BTreeSet<String>,
     exchange: Option<Session<exchange::Portable>>,
-    last_export: Option<String>,
+    last_export: Option<ExportLocation>,
 }
 thread_local! {
     static UI: RefCell<Ui> = RefCell::new(Ui::default());
@@ -38,7 +40,7 @@ fn button(view: &mut ViewBuilder, id: &str, label: &str, icon: Option<&str>, tip
     view.push(NodeKind::Button(ButtonNode { id:id.into(), label:label.into(), icon:icon.map(str::to_string), tooltip:Some(tip.into()), disabled }));
 }
 pub fn notice(message: String) { let _ = api::show_notification(api::NotificationLevel::Info, &message); }
-pub fn exported(name: String) { UI.with(|ui| ui.borrow_mut().last_export = Some(name)); }
+pub fn exported(name: String) { UI.with(|ui| ui.borrow_mut().last_export = Some(ExportLocation::Work(name))); }
 
 pub fn render() -> api::Result<()> {
     let mut view = ViewBuilder::column();
@@ -217,7 +219,15 @@ pub fn pending()->Option<Pending>{UI.with(|u|{let u=u.borrow();Pending::from_sta
 pub fn ensure_no_draft()->api::Result<()> { if let Some(p)=pending(){Err(format!("Pending {}. Resume or cancel using the status picker.",p.label()))}else{Ok(())} }
 fn discard_pending(u:&mut Ui)->bool{let a=u.draft.take().is_some();let b=u.exchange.take().is_some();a||b}
 pub fn cancel_pending()->api::Result<()>{if UI.with(|u|discard_pending(&mut u.borrow_mut())) { notice("Pending operation cancelled; no changes saved.".into()); }crate::refresh()}
-pub fn open_last_export()->api::Result<()>{let f=UI.with(|u|u.borrow().last_export.clone()).ok_or("No export in this IDE session")?;exchange_ui::open_export(&f)}
+pub fn open_last_export()->api::Result<()> {
+    let location=UI.with(|u|u.borrow().last_export.clone()).ok_or("No export in this IDE session")?;
+    match location {
+        ExportLocation::Work(f)=>exchange_ui::open_export(&f),
+        // Explicit local-window action only; the destination came from the
+        // native Save dialog, not the exchange data or a supplied path.
+        ExportLocation::Selected(path)=>api::open_location(&path,None,None),
+    }
+}
 
 const PRESETS: &[(&str,&str)] = &[("custom","Custom command / executable"),("build","Build & Launch"),("debug","Run / Debug"),("attach","Debug Attach"),("go","Go application")];
 pub fn begin_new()->api::Result<()> {
@@ -416,12 +426,31 @@ fn exchange_event(id:&str,event:&ViewEvent)->api::Result<()> {
     let action=UI.with(|u|u.borrow_mut().exchange.as_mut().ok_or("No active exchange")?.event(id,event))?;
     match action{
         Action::Changed=>{},Action::Cancel=>UI.with(|u|u.borrow_mut().exchange=None),
-        Action::Commit=>{let session=UI.with(|u|u.borrow().exchange.clone()).ok_or("No exchange")?;let entries=session.chosen();let msg=if session.importing{let(next,count)=exchange::merge(&storage::load()?,&entries)?;if count>0{storage::save(&next)?;}format!("Imported {count}; skipped {} identical. Nothing executed.",entries.len()-count)}else{let path=exchange::export(entries)?;exported(path.clone());format!("Exported {}",exchange_ui::export_path(&path).unwrap_or(path))};UI.with(|u|u.borrow_mut().exchange=None);notice(msg);},
+        Action::Commit=>{
+            let session=UI.with(|u|u.borrow().exchange.clone()).ok_or("No exchange")?;
+            let entries=session.chosen();
+            let msg=if session.importing {
+                let(next,count)=exchange::merge(&storage::load()?,&entries)?;
+                if count>0 { storage::save(&next)?; }
+                format!("Imported {count}; skipped {} identical. Nothing executed.",entries.len()-count)
+            } else if matches!(zed_extension_api::current_platform().0, zed_extension_api::Os::Windows) {
+                let text=exchange::encode(entries)?;
+                let Some(path)=host::choose_export_file(&text)? else { return Ok(()); };
+                UI.with(|u|u.borrow_mut().last_export=Some(ExportLocation::Selected(path.clone())));
+                format!("Exported {path}")
+            } else {
+                let path=exchange::export(entries)?;
+                exported(path.clone());
+                format!("Exported {}",exchange_ui::export_path(&path).unwrap_or(path))
+            };
+            UI.with(|u|u.borrow_mut().exchange=None);
+            notice(msg);
+        },
     }Ok(())
 }
 #[cfg(test)]
 mod tests{use super::*;
-    #[test] fn cancel_preserves_other_state(){let mut u=Ui::default();u.exchange=Some(Session::new(vec![exchange::Portable::from(&Profile::blank())],true));u.collapsed.insert("Test".into());u.last_export=Some("test.json".into());assert!(discard_pending(&mut u));assert!(u.exchange.is_none()&&u.collapsed.contains("Test")&&u.last_export.is_some());assert!(!discard_pending(&mut u));}
+    #[test] fn cancel_preserves_other_state(){let mut u=Ui::default();u.exchange=Some(Session::new(vec![exchange::Portable::from(&Profile::blank())],true));u.collapsed.insert("Test".into());u.last_export=Some(ExportLocation::Work("test.json".into()));assert!(discard_pending(&mut u));assert!(u.exchange.is_none()&&u.collapsed.contains("Test")&&u.last_export.is_some());assert!(!discard_pending(&mut u));}
     #[test] fn go_preset_generates_real_build_run_debug(){let g=GoPreset{package:"./cmd/A".into(),output:"./debug-a.exe".into(),target:"windows".into()};let mut p=go_profile(&g).unwrap();p.id=1;p.validate().unwrap();assert_eq!(p.chain,Chain::Windows);assert_eq!(p.command,"./debug-a.exe");assert_eq!(p.build.unwrap().args,vec!["build","-gcflags=all=-N -l","-o","./debug-a.exe","./cmd/A"]);assert!(p.debug.unwrap().before_launch);}
     #[test] fn input_updates_only_named_field(){let mut p=Profile::blank();p.args.push("old".into());set_text(&mut p,"run-arg-0","a b").unwrap();assert_eq!(p.args,["a b"]);assert!(set_text(&mut p,"run-arg-1","x").is_err());}
 }

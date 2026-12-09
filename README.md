@@ -30,3 +30,5 @@ Keep the versioned directory layout, e.g. `debug_adapters/delve-shim-dap/delve-s
 CI tests and builds six native targets and three WASM crates, checks the packaging, and uploads real resolved lockfiles. Commit those lockfiles from a successful CI run. Read `AGENTS.md` before changing the project.
 
 For the 0.6.0 experimental UI correction and multi-main Go sample, see [Smoke test](docs/SMOKE_TEST.md). Keep `experiment/host-bridge` separate until CI and runtime acceptance. Generated native debug entries can be explicitly cleaned via the runner panel or palette; no automatic native session control.
+
+On Windows, portable Run Configurations export also uses a native Save As dialog (exact export-dialog grant). It saves selected profiles to a new user-chosen JSON file without overwrite; cancellation retains selections. Sidebar, Unix and native Debug JSON exports retain the work-folder flow.

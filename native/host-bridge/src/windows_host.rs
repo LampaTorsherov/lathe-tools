@@ -118,6 +118,46 @@ fn choose_import_file(pid: u32, hwnd: HWND) -> Result<Value> {
     Ok(json!({"cancelled":false,"text":text}))
 }
 
+// Load the validated, fixed-location snapshot before asking the user for a
+// destination. No destination is accepted in the CLI or request JSON.
+fn choose_export_file(pid: u32, hwnd: HWND) -> Result<Value> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetSaveFileNameW, OPENFILENAMEW, OFN_EXPLORER,
+        OFN_PATHMUSTEXIST, OFN_NOCHANGEDIR, OFN_HIDEREADONLY, OFN_DONTADDTORECENT,
+        OFN_NOTESTFILECREATE,
+    };
+    let text = crate::export_file::staged()?;
+    let mut name = vec![0u16; 32768];
+    let default_name: Vec<u16> = "run-configurations.json\0".encode_utf16().collect();
+    name[..default_name.len()].copy_from_slice(&default_name);
+    let filter: Vec<u16> = "JSON files\0*.json\0\0".encode_utf16().collect();
+    let title: Vec<u16> = "Export Run Configurations (new file)\0".encode_utf16().collect();
+    let extension: Vec<u16> = "json\0".encode_utf16().collect();
+    let mut dialog: OPENFILENAMEW = unsafe { zeroed() };
+    dialog.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+    dialog.hwndOwner = hwnd;
+    dialog.lpstrFilter = filter.as_ptr();
+    dialog.nFilterIndex = 1;
+    dialog.lpstrFile = name.as_mut_ptr();
+    dialog.nMaxFile = name.len() as u32;
+    dialog.lpstrTitle = title.as_ptr();
+    dialog.lpstrDefExt = extension.as_ptr();
+    dialog.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+        | OFN_HIDEREADONLY | OFN_DONTADDTORECENT | OFN_NOTESTFILECREATE;
+    if guarded_window(pid)? != hwnd { return Err("Foreground changed; no file selected".into()); }
+    if unsafe { GetSaveFileNameW(&mut dialog) } == 0 {
+        let error = unsafe { CommDlgExtendedError() };
+        return if error == 0 { Ok(json!({"cancelled":true})) }
+        else { Err(format!("Save file dialog failed: {error:#x}")) };
+    }
+    let len = name.iter().position(|&x| x == 0).ok_or("Invalid file dialog path")?;
+    let path = PathBuf::from(OsString::from_wide(&name[..len]));
+    let display = path.to_str().ok_or("Selected path is not representable as UTF-8")?.replace('\\', "/");
+    crate::export_file::save_selected(&path, &text)?;
+    Ok(json!({"cancelled":false,"path":display}))
+}
+
 pub fn dispatch(op: &str) -> Result<Value> {
     let start = Instant::now();
     let pid = host_pid()?;
@@ -125,6 +165,7 @@ pub fn dispatch(op: &str) -> Result<Value> {
     let guard_us = start.elapsed().as_micros() as u64;
     match op {
         "import-dialog" => choose_import_file(pid, hwnd),
+        "export-dialog" => choose_export_file(pid, hwnd),
         "guard" => Ok(json!({"guard_us":guard_us,"host_pid":pid,"single_window":true})),
         "panel" | "debug-picker" => {
             let before = Instant::now();

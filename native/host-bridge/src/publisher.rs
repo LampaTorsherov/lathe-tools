@@ -130,7 +130,7 @@ fn staged_scenario(text:&str)->Result<Value>{
     Ok(v)
 }
 // Only standard installation and config paths are accepted; no caller-supplied paths.
-fn installed_roots() -> Result<(std::path::PathBuf,std::path::PathBuf)> {
+pub(crate) fn installed_roots() -> Result<(std::path::PathBuf,std::path::PathBuf)> {
     use std::fs;
     let (root,config)=roots()?;
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
