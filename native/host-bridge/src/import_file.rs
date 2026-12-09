@@ -23,7 +23,7 @@ fn decode(bytes: Vec<u8>) -> Result<String> {
     // Limit this bridge to exchange-shaped JSON, not generic file transfer.
     // WASM still runs the complete strict schema/entry validation and review.
     let value: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| "Invalid exchange JSON")?;
-    if !matches!(value.get("schema").and_then(|v| v.as_u64()), Some(1) | Some(2)) || !value.get("profiles").is_some_and(|v| v.is_array()) {
+    if !matches!(value.get("schema").and_then(|v| v.as_u64()), Some(1)) || !value.get("profiles").is_some_and(|v| v.is_array()) {
         return Err("Select a Run Configurations exchange JSON file".into());
     }
     Ok(text)
@@ -34,9 +34,9 @@ mod tests {
     use super::*;
     #[test]
     fn snapshot_is_bounded_and_exchange_shaped() {
-        let text = "\u{feff}{\"schema\":2,\"profiles\":[]}";
+        let text = "\u{feff}{\"schema\":1,\"profiles\":[]}";
         assert_eq!(decode(text.as_bytes().to_vec()).unwrap(), text);
-        for bytes in [vec![0xff], vec![b' '; MAX_BYTES + 1], b"{}".to_vec(), b"{\"schema\":2,\"tasks\":[]}".to_vec()] {
+        for bytes in [vec![0xff], vec![b' '; MAX_BYTES + 1], b"{}".to_vec(), b"{\"schema\":2,\"profiles\":[]}".to_vec(), b"{\"schema\":1,\"tasks\":[]}".to_vec()] {
             assert!(decode(bytes).is_err());
         }
     }

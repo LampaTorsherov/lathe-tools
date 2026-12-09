@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        extension: [todo, sidebar, run-configurations]
+        extension: [todo, run-configurations]
     defaults:
       run:
         working-directory: extensions/${{ matrix.extension }}
@@ -174,7 +174,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           root = Path('installed')
-          ids = {'lathe-todo', 'lathe-sidebar', 'lathe-run-configurations'}
+          ids = {'lathe-todo', 'lathe-run-configurations'}
           assert {p.name for p in root.iterdir()} == ids
           for extension_id in sorted(ids):
               directory = root / extension_id
@@ -192,7 +192,7 @@ jobs:
               assert (directory / 'extension.toml').stat().st_size > 0
               with (directory / 'extension.wasm').open('rb') as f:
                   assert f.read(4) == b'\x00asm'
-          print('All three install directories verified')
+          print('Both install directories verified')
           PY
       - name: Upload complete installed bundle
         uses: actions/upload-artifact@v4

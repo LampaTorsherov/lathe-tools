@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const SCHEMA: u32 = 1;
 pub const MAX_PROFILES: usize = 100;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +38,7 @@ impl Reveal {
     }
 }
 
-/// Build and debug are independent of the legacy run command. Common cwd/env
+/// Build and debug are independent of the run command. Common cwd/env
 /// are shared by all phases. Empty command means no Run capability.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -198,7 +199,6 @@ pub struct Pin {
 impl Pin {
     pub fn icon(&self) -> &str { self.icon.as_deref().unwrap_or_else(||self.action.icon()) }
 }
-fn is_false(value: &bool) -> bool { !*value }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -207,21 +207,19 @@ pub struct Store {
     pub next_id: u64,
     pub active: Option<u64>,
     pub profiles: Vec<Profile>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<Pin>,
-    #[serde(default, skip_serializing_if = "is_false")]
     pub pin_labels: bool,
 }
 
 impl Default for Store {
     fn default() -> Self {
-        Self { schema: 1, next_id: 1, active: None, profiles: Vec::new(), pins: Vec::new(), pin_labels: false }
+        Self { schema: SCHEMA, next_id: 1, active: None, profiles: Vec::new(), pins: Vec::new(), pin_labels: false }
     }
 }
 
 impl Store {
     pub fn validate(&self) -> Result<(), String> {
-        if !matches!(self.schema, 1 | 2) || self.next_id == 0 {
+        if self.schema != SCHEMA || self.next_id == 0 {
             return Err("Unsupported or invalid profile store".into());
         }
         if self.profiles.len() > MAX_PROFILES {
@@ -283,12 +281,10 @@ impl Store {
     }
 
     pub fn save_profile(&mut self, mut profile: Profile, existing: Option<u64>) -> Result<u64, String> {
-        let new_schema = profile.build.is_some() || profile.debug.is_some() || profile.chain != Chain::Separate || profile.category.is_empty();
         if let Some(id) = existing {
             profile.id = id;
             profile.validate()?;
             let index = self.profiles.iter().position(|p| p.id == id).ok_or("Profile no longer exists")?;
-            if new_schema { self.schema = 2; }
             self.profiles[index] = profile;
             return Ok(id);
         }
@@ -300,7 +296,6 @@ impl Store {
         let next = self.next_id.checked_add(1).ok_or("Profile ID exhausted")?;
         let id = profile.id;
         self.next_id = next;
-        if new_schema { self.schema = 2; }
         self.profiles.push(profile);
         self.active = Some(id);
         Ok(id)
@@ -340,11 +335,22 @@ mod tests {
     }
 
     #[test]
-    fn v1_migrates_without_changing_existing_ids() {
-        let old=r#"{"schema":1,"next_id":8,"active":7,"profiles":[{"id":7,"label":"old","category":"Test","command":"cmd.exe","args":["/C","echo old"]}]}"#;
-        let mut s=parse_store(old).unwrap();assert_eq!(s.active().unwrap().id,7);assert!(s.active().unwrap().debug.is_none());
-        let mut p=s.active().unwrap().clone();p.build=Some(BuildSpec{command:"build".into(),args:vec![]});
-        p.chain=Chain::Posix;s.save_profile(p,Some(7)).unwrap();assert_eq!(s.schema,2);assert_eq!(s.next_id,8);assert_eq!(s.active,Some(7));assert_eq!(parse_store(&serde_json::to_string(&s).unwrap()).unwrap(),s);
+    fn v1_store_has_pins_and_extended_profiles_without_version_changes() {
+        let mut s=Store::default();
+        let mut p=profile("App");
+        p.category.clear();
+        p.build=Some(BuildSpec{command:"build".into(),args:vec![]});
+        p.chain=Chain::Posix;
+        let id=s.save_profile(p,None).unwrap();
+        s.set_pin(id,PinAction::Build).unwrap();
+        let json=serde_json::to_string(&s).unwrap();
+        assert_eq!(s.schema,1);
+        assert_eq!(parse_store(&json).unwrap(),s);
+        assert!(parse_store(&json.replace("\"schema\":1","\"schema\":2")).is_err());
+        assert!(parse_store(r#"{"schema":1,"next_id":1,"active":null,"profiles":[]}"#).is_err());
+        let empty=serde_json::to_value(Store::default()).unwrap();
+        assert_eq!(empty["pins"],serde_json::json!([]));
+        assert_eq!(empty["pin_labels"],false);
     }
     #[test]
     fn empty_by_default() {

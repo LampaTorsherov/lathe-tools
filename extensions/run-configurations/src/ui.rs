@@ -456,13 +456,6 @@ fn prepare_import()->api::Result<()> {
     prepare_import_text(&buffer.text)
 }
 pub fn import_file()->api::Result<()> {prepare_import()?;crate::refresh()?;host::reveal_panel()}
-pub fn import_legacy_sidebar()->api::Result<()> {
-    ensure_no_draft()?;storage::load()?;
-    let buffer=api::active_buffer()?.ok_or("Open the legacy Sidebar export JSON in a text editor")?;
-    let entries=exchange::parse_legacy_sidebar(&buffer.text)?;
-    UI.with(|u|u.borrow_mut().exchange=Some(Session::new(entries,true)));
-    crate::refresh()?;host::reveal_panel()
-}
 fn start_export(entries:Vec<exchange::Portable>)->api::Result<()> {if entries.is_empty(){return Err("Nothing to export".into());}UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,false));});Ok(())}
 fn prepare_export()->api::Result<()>{ensure_no_draft()?;let store=storage::load()?;start_export(store.profiles.iter().map(exchange::Portable::from).collect())}
 pub fn begin_export()->api::Result<()>{prepare_export()?;crate::refresh()?;host::reveal_panel()}

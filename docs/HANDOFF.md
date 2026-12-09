@@ -1,5 +1,7 @@
 # Development handoff — 2026-12-08
 
+**Current scope override:** see the final pre-release schema reset section below; earlier entries describing standalone Sidebar or schema 2 are historical and do not apply to current installation.
+
 **Latest continuation: see the final section (0.5.1).** Earlier state and recommendations are retained as historical evidence, not the current implementation status.
 
 ## Read this first
@@ -114,3 +116,6 @@ Base panel-polish accepted positively by user except narrow click target. User w
 
 ## Latest: integrated-sidebar (0.6.0 experimental)
 Base export-picker, branch experiment/host-bridge. User marked 31/32 PASS, only redacted reimport duplicates. Strong editor section headings requested; user proposes merging Sidebar into runner with pins. Directional redaction-aware comparison, accent headings and second left-dock panel implemented in runner. Pins ordered by stable ID, explicit Run/Build/Debug action, icon and optional labels; no copied commands, active selection change or implicit launches. Old standalone remains temporarily for explicit reviewed legacy schema-1 conversion via editor palette, no automatic transfer or mutation. Host WIT allows four panels, no rotated titles or external custom rail. Private optional fields load old stores; older binaries cannot read stores containing new fields. No native bridge/grant/install changes, no SSH work. CI/runtime pending. Return simple `Скачать PATCH` link, Termux commands chained with && using ~/home/Download.
+
+## Pre-release schema reset (0.6.0, current)
+User confirms no production deployment and explicitly authorizes removing standalone Sidebar and compatibility with test profiles. Exactly two installable WASM extensions remain; runner owns both panels and a single schema-1 store with required pins and pin_labels. Portable schema 1 supports all capabilities. No migration parser or old Sidebar command, schema 2 rejected by WASM and native import/export validators. CI and fixtures updated. Keep old native debug label recognition for safe cleanup before resetting IDs; no executor, keymap, permission or bridge protocol changes. Clean generated test scenarios before resetting the store, close Lathe, remove old standalone installed extension and move old runner store aside; installer never deletes user data. Existing valid simple schema-1 portable files remain valid without a compatibility path. Branch experiment/host-bridge, version 0.6.0, SSH deferred. See root README for exact reset. Rust compilation/runtime still pending; static verification and patch replay only.

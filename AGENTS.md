@@ -1,5 +1,7 @@
 # Agent instructions — Lathe Tools
 
+**Current scope override:** see the final pre-release schema reset section below; earlier entries describing standalone Sidebar or schema 2 are historical and do not apply to current installation.
+
 Read `docs/REQUIREMENTS.md` first; it supersedes previous scope. Read `README.md`, `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/STATUS.md` and `docs/SMOKE_TEST.md` before editing. The repository and checked-in evidence are the source of truth, not a prior conversation or a claimed capability. Keep these files synchronized with code. For each change, record verification results and open blockers in STATUS and update CHANGELOG when behavior changes.
 
 ## Non-negotiable constraints
@@ -71,3 +73,6 @@ User reports panel-polish works well except the known narrow click target, and r
 
 ## Integrated Sidebar (0.6.0 scope override)
 User proposes consolidating Sidebar into Run Configurations; same WASM/store, native second left-dock view, stable ID references and explicitly chosen Run/Build/Debug action. No duplicated task definitions or implicit execution/selection; edit may disable a pinned action, delete removes pin. Local icon/order/label preference excluded from portable exchange. Retain legacy standalone until explicit reviewed migration verified; no direct access to other extension storage. Native rotation of text or custom outer rail not available. Keep 0.6.0 experimental branch, no SSH or release yet. Redacted import treats empty incoming sensitive maps as omitted for duplicate comparison only, preserve existing values and nonempty differences. User export-picker report 31 PASS / 1 FAIL; see STATUS. New patches delivered with short plain `Скачать PATCH` link and Termux command chain. No new native bridge/grants or executor changes.
+
+## Pre-release schema reset (0.6.0, current)
+User confirms no production deployment and explicitly authorizes removing standalone Sidebar and compatibility with test profiles. Exactly two installable WASM extensions remain; runner owns both panels and a single schema-1 store with required pins and pin_labels. Portable schema 1 supports all capabilities. No migration parser or old Sidebar command, schema 2 rejected by WASM and native import/export validators. CI and fixtures updated. Keep old native debug label recognition for safe cleanup before resetting IDs; no executor, keymap, permission or bridge protocol changes. Clean generated test scenarios before resetting the store, close Lathe, remove old standalone installed extension and move old runner store aside; installer never deletes user data. Existing valid simple schema-1 portable files remain valid without a compatibility path. Branch experiment/host-bridge, version 0.6.0, SSH deferred. See root README for exact reset. Rust compilation/runtime still pending; static verification and patch replay only.

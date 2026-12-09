@@ -2,10 +2,12 @@
 
 ## 0.6.0 — experimental, acceptance pending
 
-- Accent-colored uppercase section headings and dividers separate runner editor General, Run, Build, Debug, Execution Context, Environment and Terminal; Build/Debug have explicit enable controls. Fix redacted reimport: empty incoming env/DAP option maps match existing profiles without changing stored values; nonempty differences stay distinct.
-- Runner registers a second native left-dock Sidebar, with ordered references to stable profile IDs, explicit Run/Build/Debug pin actions, configurable icon and optional names. Pin mutations never execute, disabled actions remain disabled after profile edits, deleting a profile removes its pin. Portable exchange excludes pins. Explicit reviewed legacy Sidebar export conversion; old standalone extension remains temporarily for migration. No new grants or native bridge changes.
+- First supported profile schema is 1 (private and portable), including Build/Run/Debug and local pins. Remove pre-release schema migrations and standalone Sidebar crate, migration command and CI artifacts; reject schema 2 in WASM and native file dialogs. Explicit one-time test-data reset, no installer data deletion.
 
-- Windows portable Run Configurations export uses guarded native Save As, explicit new JSON destination, no overwrite, retained selections on cancel/error and explicit local last-export open. One exact export-dialog grant. Unix, Sidebar and native Debug JSON export unchanged.
+- Accent-colored uppercase section headings and dividers separate runner editor General, Run, Build, Debug, Execution Context, Environment and Terminal; Build/Debug have explicit enable controls. Fix redacted reimport: empty incoming env/DAP option maps match existing profiles without changing stored values; nonempty differences stay distinct.
+- Runner registers a second native left-dock Sidebar, with ordered references to stable profile IDs, explicit Run/Build/Debug pin actions, configurable icon and optional names. Pin mutations never execute, disabled actions remain disabled after profile edits, deleting a profile removes its pin. Portable exchange excludes pins. No new grants or native bridge changes.
+
+- Windows portable Run Configurations export uses guarded native Save As, explicit new JSON destination, no overwrite, retained selections on cancel/error and explicit local last-export open. One exact export-dialog grant. Unix and native Debug JSON export unchanged.
 
 - Mark active profile with a check instead of partial background, preserve aligned row buttons and context menu. Shorten Debug publication confirmation and selection toast, retain exact revision identity. Correct panel Import and More: guarded user-operated Windows JSON file chooser, compact JSON paste on Unix, unchanged active-editor palette import and reviewed commit. New exact Windows import-dialog grant; no generic path input, store or execution changes.
 
@@ -17,10 +19,10 @@
 
 - Correct native icon names in Run Configurations and Sidebar after user reported invisible toolbar buttons; keep version 0.6.0 until release.
 
-- Run Configurations: native category tree and context menus, compact toolbar, dynamic Quick Pick, optional Build / Run / Debug, editable argv/env, confirmed save snapshot, Go preset, schema 1 compatibility and reviewed schema 2 exchange.
+- Run Configurations: native category tree and context menus, compact toolbar, dynamic Quick Pick, optional Build / Run / Debug, editable argv/env, confirmed save snapshot, Go preset, reviewed schema 1 exchange.
 - Native one-shot Rust bridge integrated with LC-based reveal, fixed input, global debug publication and manual native scenario confirmation. Windows retained, X11/macOS added unverified, Wayland manual fallback. No UIA or PowerShell hotkey scripts.
 - Native Build and explicit POSIX/Windows target chaining; immutable debug revisions; backups and manual fallback. No direct addressed debug or process stop API.
-- Sidebar: compact task manager, context menus and individual argv/env editor; version 0.6.0. TODO unchanged.
+- TODO unchanged.
 - CI six native targets, WASM, exact-grant offline installers. No Rust compilation performed in authoring environment.
 
 

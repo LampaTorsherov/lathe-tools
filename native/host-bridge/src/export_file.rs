@@ -7,7 +7,7 @@ const MAX_BYTES: usize = 512 * 1024;
 fn validate(text: &str) -> Result<()> {
     if text.len() > MAX_BYTES { return Err("Exchange file exceeds 512 KiB".into()); }
     let value: serde_json::Value = serde_json::from_str(text).map_err(|_| "Invalid exchange JSON")?;
-    if !matches!(value.get("schema").and_then(|v| v.as_u64()), Some(1 | 2))
+    if !matches!(value.get("schema").and_then(|v| v.as_u64()), Some(1))
         || !value.as_object().is_some_and(|o| o.len() == 2)
         || !value.get("profiles").and_then(|v| v.as_array()).is_some_and(|a|
             (1..=100).contains(&a.len()) && a.iter().all(|p| p.is_object() && p.get("label").is_some_and(|v| v.is_string()))) {
@@ -48,11 +48,12 @@ pub(crate) fn save_selected(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const BUNDLE: &str = "{\"schema\":2,\"profiles\":[{\"label\":\"A\"}]}\n";
+    const BUNDLE: &str = "{\"schema\":1,\"profiles\":[{\"label\":\"A\"}]}\n";
     #[test]
     fn bounded_exchange_only() {
         assert!(validate(BUNDLE).is_ok());
-        for text in ["{}", "{\"schema\":2,\"profiles\":[]}", "{\"schema\":3,\"profiles\":[{\"label\":\"A\"}]}", "{\"schema\":2,\"tasks\":[]}", "{\"schema\":2,\"profiles\":[{\"label\":\"A\"}],\"path\":\"x\"}"] {
+        assert!(validate(&BUNDLE.replace("\"schema\":1", "\"schema\":2")).is_err());
+        for text in ["{}", "{\"schema\":1,\"profiles\":[]}", "{\"schema\":3,\"profiles\":[{\"label\":\"A\"}]}", "{\"schema\":1,\"tasks\":[]}", "{\"schema\":1,\"profiles\":[{\"label\":\"A\"}],\"path\":\"x\"}"] {
             assert!(validate(text).is_err());
         }
         assert!(validate(&" ".repeat(MAX_BYTES+1)).is_err());

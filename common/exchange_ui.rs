@@ -321,11 +321,11 @@ mod tests {
     }
     #[test]
     fn client_export_path_uses_host_path_syntax() {
-        let file = "sidebar-export-1.json";
+        let file = "run-configurations-export-1.json";
         assert_eq!(export_path_from("C:/Users/Test/Lathe/work/", file).unwrap(),
-            "C:/Users/Test/Lathe/work/sidebar-export-1.json");
-        assert_eq!(export_path_from("/home/test/work", file).unwrap(), "/home/test/work/sidebar-export-1.json");
-        assert_eq!(export_path_from("//server/share/work", file).unwrap(), "//server/share/work/sidebar-export-1.json");
+            "C:/Users/Test/Lathe/work/run-configurations-export-1.json");
+        assert_eq!(export_path_from("/home/test/work", file).unwrap(), "/home/test/work/run-configurations-export-1.json");
+        assert_eq!(export_path_from("//server/share/work", file).unwrap(), "//server/share/work/run-configurations-export-1.json");
         assert!(export_path_from(".", file).is_err());
         assert!(export_path_from("C:relative", file).is_err());
         assert!(export_path_from("/work", "../private.json").is_err());

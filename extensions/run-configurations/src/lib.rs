@@ -68,7 +68,7 @@ impl zed::Extension for Runner {
             ("pick-profile","Run or Select Profile",pick_profile as fn()->api::Result<()>),
             ("run-active","Run Active Profile",run_active),("build-active","Build Active Profile",build_active),("debug-active","Debug Active Profile",debug_active),
             ("edit-active","Edit Active Profile",edit_active),("new-profile","New Configuration",new_profile),("manage","Manage Configurations (Toggle Panel)",toggle_panel),
-            ("import-file","Import from Active File",ui::import_file),("import-legacy-sidebar","Import Legacy Sidebar from Active File",ui::import_legacy_sidebar),("export","Export Profiles",ui::begin_export),("refresh","Refresh",refresh),
+            ("import-file","Import from Active File",ui::import_file),("export","Export Profiles",ui::begin_export),("refresh","Refresh",refresh),
             ("cancel-pending","Cancel Pending Operation",ui::cancel_pending),("open-last-export","Open Last Export (Local Window)",ui::open_last_export),
             ("cleanup-debug","Clean Generated Debug Scenarios",host::cleanup_debug),
             ("bridge-capabilities","Host Bridge: Capabilities",host::capabilities),("bridge-diagnostics","Host Bridge: Diagnostics",host::report),("bridge-ping","Host Bridge: Benchmark",host::startup),
