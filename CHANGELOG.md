@@ -75,3 +75,7 @@ Initial uncompiled two-extension prototype.
 - Distinguish Quick Pick actions and profile selection; double-chevron selector; short Edit label; explicit per-profile Edit/Delete/More controls with existing right-click actions.
 - Go preset default name includes Go and package path. Native debug labels show [Lathe Tools] and human-readable profile name before revision; cleanup recognizes both label formats.
 - Both exchange UIs have a default-off, per-session trusted-source review bypass. Revoking trust clears unreviewed selections; explicit Import still required.
+
+### 0.6.0 — debug inventory handoff and row actions (unreleased)
+- After a changed publication, ask explicitly to open the native picker; unchanged publication opens immediately after existing confirmation. Exact revision and Esc/F10 fallback are shown; no arbitrary sleep or auto-selection.
+- Move Edit/Delete/More after the compact profile label, preserve context menu.

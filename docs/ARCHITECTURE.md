@@ -25,3 +25,6 @@ Runner: `profiles` (optional build/debug, legacy run, common execution context),
 Host aggregate view attachment counts are not active-workspace visibility, even within one OS window. Keep them advisory; explicit native Toggle for Manage/Resume is independent of LC. External ambiguous reveals request user confirmation and never automatically retry. Native one-shot bridge, process guards and capability contract are unchanged.
 
 Editor layout refinement: argv, environment and advanced DAP option actions render as standalone vertical controls; draft generation and existing indexed event dispatch remain unchanged.
+
+### Publication vs inventory readiness
+The bridge commits or reuses a managed definition and reports `changed`. The WASM executor performs a separate explicit handoff before opening the picker when the file changed. An unchanged file avoids this extra prompt. This is not a host reload acknowledgement; native selection remains manual and exact revision must be checked.

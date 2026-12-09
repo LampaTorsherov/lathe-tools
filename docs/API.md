@@ -56,3 +56,6 @@ Tagged `crates/terminal_view/src/terminal_panel.rs::prepare_task_for_spawn` call
 
 ## Debug revision rotation (local code, no new host API)
 The existing publish operation also removes obsolete verified definitions of the same local profile ID after explicit confirmation. No lifecycle API or new permission is assumed. The reply adds a removed count to diagnostics; native history is not affected. Existing backup and optimistic comparison apply.
+
+### Debug inventory handoff
+Tagged `crates/project/src/task_inventory.rs` keeps global debug definitions in an inventory distinct from the file. The user observed first-open omission followed by successful manual reopen. No public extension reload acknowledgement established. Publisher `changed` is a local bridge result, not a Lathe acknowledgement. The changed branch asks for explicit native picker opening; no automatic retry or blind Enter. Tagged renderer Row/Scroll/ListItem supports compact siblings, but scroll can overflow; moving buttons after the name without spacer is a visual experiment, not guaranteed right-edge alignment.

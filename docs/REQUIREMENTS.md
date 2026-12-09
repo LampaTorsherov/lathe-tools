@@ -38,3 +38,6 @@ Editor acceptance: all Add/Remove actions for argv and environment, and add/edit
 
 ### 0.6.0 acceptance refinements
 Review remains the default. A deliberate trusted-source toggle for the current import snapshot may enable direct selection, but may not import automatically or persist across sessions. Profile selector must differ from category expansion, picker actions visibly distinct from profile selection, and profile Edit/Delete/More directly accessible in addition to context menu. Generated native debug labels must expose readable profile name and origin while preserving revision identity and safe explicit cleanup. Build with explicit target strategy must preserve argv including the Go gcflags argument; no manual quoting in saved data.
+
+### Debug inventory handoff
+Disk publication is not proof of native inventory reload. For new/rotated scenarios separate publication and picker opening by an explicit user action; no extra handoff for unchanged publication. Never auto-select stale history. Show exact revision and manual reopen fallback. Profile action controls follow the name on the right, with full name in tooltip; verify visibility in narrow docks.

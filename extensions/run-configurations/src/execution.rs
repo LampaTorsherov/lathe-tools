@@ -137,7 +137,7 @@ pub fn debug(p: &Profile) -> api::Result<()> {
     let label = scenario["label"].as_str().ok_or("Missing scenario label")?.to_string();
     // Explicit publication and a final native picker selection. Never auto
     // type or confirm an unverified native result. Preserve user configs.
-    let items = [api::PickItem { id:"publish".into(), label:"Publish (replace old revisions) & open Debug Picker".into(), detail:Some(label.clone()) },
+    let items = [api::PickItem { id:"publish".into(), label:"Publish / open Debug Picker".into(), detail:Some(label.clone()) },
         api::PickItem { id:"export".into(), label:"Export native debug JSON instead".into(), detail:Some("Manual merge into global debug.json".into()) },
         api::PickItem { id:"cancel".into(), label:"Cancel".into(), detail:None }];
     let title = if !p.env.is_empty() || p.debug.as_ref().is_some_and(|d| !d.options.is_empty()) { "Debug: old revisions assumed finished; env/options plaintext. Close debug.json first." } else { "Debug: old revisions assumed finished. Close global debug.json before publishing" };
@@ -145,8 +145,22 @@ pub fn debug(p: &Profile) -> api::Result<()> {
         Some("publish") => {
             // Check the snapshot after the confirmation; never publish stale data.
             if crate::storage::load()?.get(p.id)? != p { return Err("Profile changed; reopen Debug".into()); }
-            crate::host::publish(&scenario)?;
-            let _ = api::show_notification(api::NotificationLevel::Info, &format!("Select this exact scenario in native Debug Picker: {label}"));
+            let changed = crate::host::publish(&scenario)?;
+            // File publication is not an acknowledgement from the native inventory.
+            // Yield to a separate explicit user action on changed revisions only;
+            // do not sleep, auto-retry, or confirm a possibly stale native entry.
+            if changed {
+                let ready = [
+                    api::PickItem { id:"open".into(), label:"Open native Debug Picker".into(), detail:Some(label.clone()) },
+                    api::PickItem { id:"later".into(), label:"Open later".into(), detail:Some("Published on disk. Use Ctrl+Alt+Shift+F10 when ready.".into()) },
+                ];
+                if api::quick_pick("Published. Lathe reloads debug.json asynchronously.", &ready)?.as_deref() != Some("open") {
+                    let _ = api::show_notification(api::NotificationLevel::Info, &format!("Published {label}. Open native Debug Picker with Ctrl+Alt+Shift+F10 when ready."));
+                    return Ok(());
+                }
+                if crate::storage::load()?.get(p.id)? != p { return Err("Profile changed after publication; reopen Debug".into()); }
+            }
+            let _ = api::show_notification(api::NotificationLevel::Info, &format!("Select this exact scenario: {label}. If absent, Esc and reopen with Ctrl+Alt+Shift+F10; do not select an older revision."));
             if let Err(e) = crate::host::open_debug() {
                 let _ = api::show_notification(api::NotificationLevel::Warning, &format!("Published {label}. Open native Debug Picker manually (Ctrl+Alt+Shift+F10). {e}"));
             }

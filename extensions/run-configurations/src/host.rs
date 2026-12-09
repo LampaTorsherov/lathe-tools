@@ -123,7 +123,7 @@ mod panel_tests {
     }
 }
 pub fn open_debug() -> api::Result<()> { execute("debug-picker", false) }
-pub fn publish(scenario: &Value) -> api::Result<()> {
+pub fn publish(scenario: &Value) -> api::Result<bool> {
     use std::{fs, io::Write};
     const PATH: &str = "debug-publish-request.json";
     const TEMP: &str = "debug-publish-request.tmp";
@@ -135,8 +135,25 @@ pub fn publish(scenario: &Value) -> api::Result<()> {
     let _ = fs::remove_file(PATH);
     let (elapsed, reply) = result?;
     if reply["data"]["label"] != scenario["label"] { return Err("Native publisher returned a different scenario identity".into()); }
-    LAST.with(|s| *s.borrow_mut() = format!("publish process={elapsed}ms; changed={}; removed={}", reply["data"]["changed"], reply["data"]["removed"]));
-    Ok(())
+    let changed = publication_changed(&reply)?;
+    LAST.with(|s| *s.borrow_mut() = format!("publish process={elapsed}ms; changed={changed}; removed={}", reply["data"]["removed"]));
+    Ok(changed)
+}
+// Missing or malformed acknowledgement is never treated as an unchanged file.
+fn publication_changed(reply: &Value) -> api::Result<bool> {
+    reply["data"]["changed"].as_bool().ok_or_else(|| "Native publisher did not report whether debug.json changed".into())
+}
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn publisher_acknowledgement_is_explicit() {
+        assert_eq!(publication_changed(&json!({"data":{"changed":true}})).unwrap(), true);
+        assert_eq!(publication_changed(&json!({"data":{"changed":false}})).unwrap(), false);
+        assert!(publication_changed(&json!({"data":{}})).is_err());
+        assert!(publication_changed(&json!({"data":{"changed":"false"}})).is_err());
+    }
 }
 pub fn startup() -> api::Result<()> { execute("ping", true) }
 pub fn capabilities() -> api::Result<()> { execute("capabilities", true) }

@@ -56,3 +56,6 @@ User reports Go preset standalone Build splits `-gcflags=all=-N -l`; Run and Deb
 
 ## Debug revision rotation (0.6.0)
 User explicitly authorizes retiring old revisions at confirmed new Debug publication, assuming older sessions have finished. Rotate only hash-matching definitions of the same stable local profile ID (legacy and current labels), preserve other profiles/edited content, retain backup and fail closed on conflicts. No background deletion or native history mutation. The assumption does not imply actual session lifecycle detection.
+
+## Debug inventory handoff and row actions (0.6.0)
+User confirmed first Debug after publication omitted the new definition in the native picker; Esc and reopening F10 without republishing showed it. Treat disk publication as distinct from inventory readiness. Changed publication requires a separate Open picker action; unchanged publication takes the immediate path. No fixed sleeps, automatic retry/Enter or claim of acknowledged reload. Keep exact revision and explicit reopen fallback. User asks row actions to the right of the profile name; use compact label, no flex spacer in scroll rows, keep native context menu and full tooltip. Visual validation pending.

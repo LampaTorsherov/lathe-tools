@@ -63,18 +63,19 @@ fn profile_menu(p: &Profile) -> Vec<(&'static str,&'static str)> {
     menu
 }
 fn tree_profile(v: &mut ViewBuilder, p: &Profile, active: bool, indent: u8) {
-    // Native ListItemNode has no action slots. Put the three independent
-    // controls first, without a spacer, so long names cannot hide them.
+    // Keep a compact label followed by independent action buttons. The
+    // native ListItem has no action slots and scroll rows can overflow;
+    // avoid a flex spacer and retain the full name in the tooltip.
     v.nested(true, |r| {
-        button(r,&format!("edit-{}",p.id),"",Some("pencil"),"Edit",false);
-        button(r,&format!("delete-{}",p.id),"",Some("close"),"Delete",false);
-        button(r,&format!("more-{}",p.id),"",Some("ellipsis"),"More actions",false);
-        let mut row = api::list_row(&format!("select-{}",p.id),&short(&p.label,24),None);
+        let mut row = api::list_row(&format!("select-{}",p.id),&short(&p.label,18),None);
         row.indent=indent; row.selected=active;
         row.icon=Some(if p.debug.is_some() { "debug" } else if p.can_run() { "terminal" } else { "tool_hammer" }.into());
         row.tooltip=Some(format!("{}{}",p.label,if active {" · Active"}else{""}));
         r.push(NodeKind::ListItem(row));
         r.menu(&profile_menu(p));
+        button(r,&format!("edit-{}",p.id),"",Some("pencil"),"Edit",false);
+        button(r,&format!("delete-{}",p.id),"",Some("close"),"Delete",false);
+        button(r,&format!("more-{}",p.id),"",Some("ellipsis"),"More actions",false);
     });
 }
 fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {

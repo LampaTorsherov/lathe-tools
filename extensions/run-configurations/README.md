@@ -36,3 +36,5 @@ Manage configurations (toggle panel) and Resume (toggle panel) send the existing
 
 ### Acceptance refinements
 Picker labels `[Run]`, `[Build]`, `[Debug]` are actions; `Select:` entries never run anything. Pencil/close/ellipsis are sibling controls before each profile label; right-click remains available. New generated native debug scenarios are named `[Lathe Tools] <profile> · <id>-<revision>`; cleanup recognizes old and new labels. Explicit Windows/POSIX strategies also apply to standalone Build to preserve argv through the host's raw shell concatenation. Separate/custom mode retains legacy shell semantics. Import has a default-off trust-this-file opt-in for direct selection within a single session.
+
+After a new/rotated debug publication, choose Open native Debug Picker (or Open later). Unchanged publication skips the extra handoff. If the exact revision is not yet visible, press Esc and reopen with Ctrl+Alt+Shift+F10 without republishing; never select a stale historical revision.

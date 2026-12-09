@@ -99,3 +99,6 @@ Remain on `experiment/host-bridge` over editor-controls. User reports standalone
 
 ## Debug revision rotation (0.6.0, experimental)
 User requested automatic retirement of old debug revisions when a new one is published, assuming previous sessions have completed. Existing explicit Publish confirmation covers the replacement. Native publisher rotates by stable local ID and validated content hash across old/new labels; backup and single file replacement, no background cleanup or native history mutation. Resetting the private store can reuse IDs: clean generated definitions before reset. Manual cleanup stays. Base: acceptance-fixes, branch experiment/host-bridge; source-only, CI/runtime pending.
+
+## Latest 0.6.0 experimental follow-up: inventory handoff
+User confirmed new scenario missing on first picker after publication but present after Esc/F10 without republishing. Keep rotation and exact labels. Changed publication now has separate explicit Open action; unchanged opens without this second step. No native inventory readiness API, no fixed sleep; manual reopen fallback remains. Move profile buttons after label with no spacer. See latest STATUS/SMOKE_TEST; no merge/tag or runtime pass claimed.
