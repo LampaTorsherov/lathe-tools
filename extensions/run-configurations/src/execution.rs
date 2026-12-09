@@ -137,11 +137,11 @@ pub fn debug(p: &Profile) -> api::Result<()> {
     let label = scenario["label"].as_str().ok_or("Missing scenario label")?.to_string();
     // Explicit publication and a final native picker selection. Never auto
     // type or confirm an unverified native result. Preserve user configs.
-    let items = [api::PickItem { id:"publish".into(), label:"Publish / open Debug Picker".into(), detail:Some(label.clone()) },
-        api::PickItem { id:"export".into(), label:"Export native debug JSON instead".into(), detail:Some("Manual merge into global debug.json".into()) },
+    let items = [api::PickItem { id:"publish".into(), label:"Open Debug Picker".into(), detail:Some(if !p.env.is_empty() || p.debug.as_ref().is_some_and(|d| !d.options.is_empty()) { "Close debug.json; env/options stored as text." } else { "Close debug.json first." }.into()) },
+        api::PickItem { id:"export".into(), label:"Export Debug JSON".into(), detail:None },
         api::PickItem { id:"cancel".into(), label:"Cancel".into(), detail:None }];
-    let title = if !p.env.is_empty() || p.debug.as_ref().is_some_and(|d| !d.options.is_empty()) { "Debug: old revisions assumed finished; env/options plaintext. Close debug.json first." } else { "Debug: old revisions assumed finished. Close global debug.json before publishing" };
-    match api::quick_pick(title, &items)?.as_deref() {
+    let title = format!("Debug: {}", crate::ui::short(&p.label, 70));
+    match api::quick_pick(&title, &items)?.as_deref() {
         Some("publish") => {
             // Check the snapshot after the confirmation; never publish stale data.
             if crate::storage::load()?.get(p.id)? != p { return Err("Profile changed; reopen Debug".into()); }
@@ -150,7 +150,7 @@ pub fn debug(p: &Profile) -> api::Result<()> {
             // It is still not an acknowledgement of native inventory readiness.
             crate::host::publish(&scenario)?;
             if crate::storage::load()?.get(p.id)? != p { return Err("Profile changed after publication; reopen Debug".into()); }
-            let _ = api::show_notification(api::NotificationLevel::Info, &format!("Select this exact scenario: {label}. If absent, Esc and reopen with Ctrl+Alt+Shift+F10; do not select an older revision."));
+            let _ = api::show_notification(api::NotificationLevel::Info, &format!("Select: {label}"));
             if let Err(e) = crate::host::open_debug() {
                 let _ = api::show_notification(api::NotificationLevel::Warning, &format!("Published {label}. Open native Debug Picker manually (Ctrl+Alt+Shift+F10). {e}"));
             }

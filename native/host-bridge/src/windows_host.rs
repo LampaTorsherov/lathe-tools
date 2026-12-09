@@ -84,12 +84,47 @@ fn send_chord(pid: u32, hwnd: HWND, key: u16) -> Result<()> {
     Ok(())
 }
 
+// The fixed operation accepts no path from WASM. The native modal is owned
+// by the guarded Lathe HWND and returns only a user-confirmed JSON file.
+fn choose_import_file(pid: u32, hwnd: HWND) -> Result<Value> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        CommDlgExtendedError, GetOpenFileNameW, OPENFILENAMEW, OFN_EXPLORER,
+        OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OFN_NOCHANGEDIR, OFN_HIDEREADONLY,
+        OFN_DONTADDTORECENT,
+    };
+    let mut name = vec![0u16; 32768];
+    let filter: Vec<u16> = "JSON files\0*.json\0\0".encode_utf16().collect();
+    let title: Vec<u16> = "Import Run Configurations\0".encode_utf16().collect();
+    let mut dialog: OPENFILENAMEW = unsafe { zeroed() };
+    dialog.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+    dialog.hwndOwner = hwnd;
+    dialog.lpstrFilter = filter.as_ptr();
+    dialog.nFilterIndex = 1;
+    dialog.lpstrFile = name.as_mut_ptr();
+    dialog.nMaxFile = name.len() as u32;
+    dialog.lpstrTitle = title.as_ptr();
+    dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST
+        | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_DONTADDTORECENT;
+    if guarded_window(pid)? != hwnd { return Err("Foreground changed; no file selected".into()); }
+    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+        let error = unsafe { CommDlgExtendedError() };
+        return if error == 0 { Ok(json!({"cancelled":true})) }
+        else { Err(format!("Open file dialog failed: {error:#x}")) };
+    }
+    let len = name.iter().position(|&x| x == 0).ok_or("Invalid file dialog path")?;
+    let path = PathBuf::from(OsString::from_wide(&name[..len]));
+    let text = crate::import_file::read_selected(&path)?;
+    Ok(json!({"cancelled":false,"text":text}))
+}
+
 pub fn dispatch(op: &str) -> Result<Value> {
     let start = Instant::now();
     let pid = host_pid()?;
     let hwnd = guarded_window(pid)?;
     let guard_us = start.elapsed().as_micros() as u64;
     match op {
+        "import-dialog" => choose_import_file(pid, hwnd),
         "guard" => Ok(json!({"guard_us":guard_us,"host_pid":pid,"single_window":true})),
         "panel" | "debug-picker" => {
             let before = Instant::now();

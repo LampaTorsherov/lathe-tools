@@ -1,6 +1,8 @@
 //! Narrow, one-shot client-local host bridge. No shell, arbitrary key or path arguments.
 mod publisher;
 mod keymap;
+#[cfg(any(windows, test))]
+mod import_file;
 #[cfg(windows)]
 mod windows_host;
 #[cfg(target_os="linux")]
@@ -20,12 +22,18 @@ fn dispatch(args: &[String]) -> Result<Value> {
         "ping" => Ok(json!({"pong": true})),
         "capabilities" => Ok(json!({"os": std::env::consts::OS, "arch": std::env::consts::ARCH,
             "hotkeys": cfg!(windows) || cfg!(target_os="macos") || (cfg!(target_os="linux") && std::env::var_os("DISPLAY").is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none()), "publish": true,
-            "addressed_debug": false, "keymap": keymap::diagnostics()})),
+            "addressed_debug": false, "import_dialog": cfg!(windows), "keymap": keymap::diagnostics()})),
         "keymap-check" => keymap::check(),
         "keymap-install" => keymap::install(),
         "publish" => publisher::publish(),
         "cleanup-list" => publisher::cleanup_list(),
         "cleanup" => publisher::cleanup(),
+        "import-dialog" => {
+            #[cfg(windows)]
+            { windows_host::dispatch(op) }
+            #[cfg(not(windows))]
+            { Err("Native file chooser is currently available on Windows only".into()) }
+        }
         "guard" | "panel" | "debug-picker" => {
             #[cfg(windows)]
             { windows_host::dispatch(op) }
@@ -62,5 +70,6 @@ mod tests {
         assert!(dispatch(&["ping".into(), "extra".into()]).is_err());
         assert!(dispatch(&["send-keys".into()]).is_err());
         assert!(dispatch(&["exec".into()]).is_err());
+        assert!(dispatch(&["import-dialog".into(), "arbitrary.json".into()]).is_err());
     }
 }

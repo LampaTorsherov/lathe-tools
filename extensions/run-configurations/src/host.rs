@@ -58,7 +58,9 @@ fn call(op: &str) -> api::Result<(u128, Value)> {
     let output = zed::process::Command::new(&exe).args([op]).output();
     let elapsed = start.elapsed().as_millis();
     let output = output.map_err(|e| format!("process={elapsed}ms; {e}; check installer and exact grants"))?;
-    if output.stdout.len() > 1024 * 1024 { return Err("Bridge reply too large".into()); }
+    // JSON escaping can expand a 512 KiB import snapshot by up to 6x.
+    let reply_limit = if op == "import-dialog" { 4 * 1024 * 1024 } else { 1024 * 1024 };
+    if output.stdout.len() > reply_limit { return Err("Bridge reply too large".into()); }
     let reply: Value = serde_json::from_slice(&output.stdout).map_err(|e| format!("process={elapsed}ms; no valid bridge reply (status {:?}): {e}", output.status))?;
     if reply.get("protocol").and_then(Value::as_u64) != Some(1) || reply.get("version").and_then(Value::as_str) != Some(VERSION) {
         return Err("Bridge protocol/version mismatch; reinstall matching bundle".into());
@@ -123,6 +125,35 @@ mod panel_tests {
         assert!(can_auto_reveal(Visibility::Hidden, false));
         for state in [Visibility::Unknown, Visibility::Visible, Visibility::Hidden] {
             assert!(!can_auto_reveal(state, true));
+        }
+    }
+}
+// The only source is the native user-operated file picker; no path argument.
+pub fn choose_import_file() -> api::Result<Option<String>> {
+    let (_, reply) = call("import-dialog")?;
+    import_text(&reply)
+}
+fn import_text(reply: &Value) -> api::Result<Option<String>> {
+    match reply["data"]["cancelled"].as_bool() {
+        Some(true) if reply["data"].get("text").is_none() => Ok(None),
+        Some(false) => {
+            let text = reply["data"]["text"].as_str().ok_or("Import dialog returned no file content")?;
+            if text.len() > crate::exchange_ui::MAX_BYTES { return Err("Exchange file exceeds 512 KiB".into()); }
+            Ok(Some(text.to_owned()))
+        }
+        _ => Err("Invalid import dialog reply".into()),
+    }
+}
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn import_reply_requires_explicit_cancel_or_text() {
+        assert_eq!(import_text(&json!({"data":{"cancelled":true}})).unwrap(), None);
+        assert_eq!(import_text(&json!({"data":{"cancelled":false,"text":"{}"}})).unwrap(), Some("{}".into()));
+        for data in [json!({}), json!({"cancelled":false}), json!({"cancelled":true,"text":"{}"}), json!({"cancelled":false,"text":"x".repeat(crate::exchange_ui::MAX_BYTES+1)})] {
+            assert!(import_text(&json!({"data":data})).is_err());
         }
     }
 }

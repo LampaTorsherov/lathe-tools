@@ -63,13 +63,13 @@ fn profile_menu(p: &Profile) -> Vec<(&'static str,&'static str)> {
     menu
 }
 fn tree_profile(v: &mut ViewBuilder, p: &Profile, active: bool, indent: u8) {
-    // The host gives Row the available width but not ListItem's wrapper.
-    // Keep the label bounded and use the Row's spacer for trailing actions.
-    // Full name and context menu remain available if a narrow dock scrolls.
+    // The host cannot paint a Row as selected or embed buttons in ListItem.
+    // Do not paint only the label: a check marks the active profile while
+    // the trailing actions remain aligned. Full name remains in the tooltip.
     v.nested(true, |r| {
         let mut row = api::list_row(&format!("select-{}",p.id),&short(&p.label,32),None);
-        row.indent=indent; row.selected=active;
-        row.icon=Some(if p.debug.is_some() { "debug" } else if p.can_run() { "terminal" } else { "tool_hammer" }.into());
+        row.indent=indent; row.selected=false;
+        row.icon=Some(if active { "check" } else if p.debug.is_some() { "debug" } else if p.can_run() { "terminal" } else { "tool_hammer" }.into());
         row.tooltip=Some(format!("{}{}",p.label,if active {" · Active"}else{""}));
         r.push(NodeKind::ListItem(row));
         r.menu(&profile_menu(p));
@@ -83,7 +83,7 @@ fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {
     v.nested(true,|r| {
         r.text("Configurations",TextStyle::Heading).spacer();
         button(r,"add","",Some("plus"),"New configuration",store.profiles.len()>=MAX_PROFILES);
-        button(r,"import","",Some("arrow_down"),"Import from active file",false);
+        button(r,"import","",Some("arrow_down"),"Import profiles",false);
         button(r,"export","",Some("arrow_up"),"Export profiles",store.profiles.is_empty());
         button(r,"refresh","",Some("rotate_cw"),"Refresh",false);
     });
@@ -348,7 +348,7 @@ fn profile_action(store:&mut Store,id:u64,action:&str)->api::Result<()> {
 }
 fn panel_actions()->api::Result<()> {
     let mut items=vec![
-        PickItem{id:"import".into(),label:"Import from Active File".into(),detail:None},
+        PickItem{id:"import".into(),label:"Import Profiles".into(),detail:None},
         PickItem{id:"export".into(),label:"Export Profiles".into(),detail:None},
         PickItem{id:"cleanup".into(),label:"Clean Generated Debug Scenarios".into(),detail:None},
         PickItem{id:"refresh".into(),label:"Refresh".into(),detail:None},
@@ -360,7 +360,7 @@ fn panel_actions()->api::Result<()> {
         items.insert(2,PickItem{id:"open-last-export".into(),label:"Open Last Export (Local Window)".into(),detail:None});
     }
     match api::quick_pick("Run Configurations actions",&items)?.as_deref(){
-        Some("import")=>prepare_import(),Some("export")=>prepare_export(),
+        Some("import")=>import_panel(),Some("export")=>prepare_export(),
         Some("cleanup")=>host::cleanup_debug(),Some("open-last-export")=>open_last_export(),
         Some("capabilities")=>host::capabilities(),Some("diagnostics")=>host::report(),Some("benchmark")=>host::startup(),
         Some("refresh")|None=>Ok(()),_=>Err("Unknown panel action".into()),
@@ -373,7 +373,7 @@ fn main_event(id:&str,event:&ViewEvent)->api::Result<()> {
     if let ViewEvent::MenuChosen(action)=event { let id=id.strip_prefix("select-").ok_or("Invalid menu target")?.parse().map_err(|_|"Invalid profile ID")?;return profile_action(&mut store,id,action); }
     if !matches!(event,ViewEvent::Clicked){return Ok(());}
     match id{
-        "add"=>begin_new()?,"pick"=>pick_profile()?,"import"=>prepare_import()?,"export"=>prepare_export()?,"open-last-export"=>open_last_export()?,
+        "add"=>begin_new()?,"pick"=>pick_profile()?,"import"=>import_panel()?,"export"=>prepare_export()?,"open-last-export"=>open_last_export()?,
         "cleanup-debug"=>host::cleanup_debug()?,"panel-actions"=>panel_actions()?,
         "refresh"=>{},
         _=>{let (kind,id)=id.rsplit_once('-').ok_or("Unknown action")?;let id=id.parse::<u64>().map_err(|_|"Invalid profile ID")?;let action=if let Some(a)=kind.strip_prefix("active-"){if store.active!=Some(id){return Err("Active configuration changed".into());}a}else{kind};profile_action(&mut store,id,action)?;},
@@ -385,12 +385,28 @@ pub fn on_event(id:&str,event:&ViewEvent)->api::Result<()> {
     refresh_status().and(render())
 }
 
+fn prepare_import_text(text:&str)->api::Result<()> {
+    ensure_no_draft()?;storage::load()?;
+    let entries=exchange::parse(text)?;
+    UI.with(|u|{u.borrow_mut().exchange=Some(Session::new(entries,true));});
+    Ok(())
+}
+// View events have no editor delegate in Lathe 1.28.0. On Windows choose
+// a saved JSON file explicitly; elsewhere use the native text prompt.
+// Never cache a last active editor or fall back to a different file silently.
+fn import_panel()->api::Result<()> {
+    ensure_no_draft()?;storage::load()?;
+    let text=match zed_extension_api::current_platform().0 {
+        zed_extension_api::Os::Windows => host::choose_import_file()?,
+        _ => api::prompt_input("Paste compact exchange JSON", None)?,
+    };
+    if let Some(text)=text { prepare_import_text(&text)?; }
+    Ok(())
+}
 fn prepare_import()->api::Result<()> {
     ensure_no_draft()?;storage::load()?;
     let buffer=api::active_buffer()?.ok_or("Open the exchange JSON in a text editor, then invoke Import from Active File")?;
-    let entries=exchange::parse(&buffer.text)?;
-    UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,true));});
-    Ok(())
+    prepare_import_text(&buffer.text)
 }
 pub fn import_file()->api::Result<()> {prepare_import()?;crate::refresh()?;host::reveal_panel()}
 fn start_export(entries:Vec<exchange::Portable>)->api::Result<()> {if entries.is_empty(){return Err("Nothing to export".into());}UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,false));});Ok(())}

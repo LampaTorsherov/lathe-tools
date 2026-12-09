@@ -1,6 +1,6 @@
 # Explicit JSON exchange (0.5.x)
 
-Configuration belongs to the client, not the current project. Opening or editing project files never imports or runs tasks. There is no project filesystem access, helper, automatic synchronization, or editor fork. Both launchers use independent formats with the same schema number, and reject each other's files.
+Configuration belongs to the client, not the current project. Opening or editing project files never imports or runs tasks. There is no automatic project filesystem access, synchronization, or editor fork. The runner also offers an explicit user-operated Windows file chooser (see below). Both launchers use independent formats with the same schema number, and reject each other's files.
 
 ## Run Configurations
 
@@ -70,3 +70,6 @@ Runner accepts schema 1 (unchanged) and schema 2. `command`/`args` are Run; empt
 
 ### Explicit trusted-source option (0.6.0)
 Both launchers default to per-entry review. If the user already trusts the captured file, `Trust this file (allow selection without review)` unlocks direct selection for that session only. It never selects entries automatically. Turning trust off deselects entries not individually reviewed. New import sessions always start with trust off. Normal size/format validation, duplicate handling, explicit commit and no automatic execution remain unchanged.
+
+### Runner panel import (0.6.0)
+The toolbar Import and More → Import Profiles cannot read the active editor: Lathe does not pass an editor delegate to view events. On Windows they open a native file chooser and read one explicitly selected saved UTF-8 exchange JSON file (512 KiB maximum). No file path is accepted from WASM, no automatic read/write of project files. Use the same review, optional trust, and explicit commit. On other clients paste compact JSON into the native prompt. For unsaved editor text or remote editor files, use Import from Active File from the editor as before; Sidebar is unchanged. The Windows chooser requires the exact import-dialog process grant from the updated installer.

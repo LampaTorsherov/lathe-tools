@@ -2,6 +2,8 @@
 
 ## 0.6.0 — experimental, acceptance pending
 
+- Mark active profile with a check instead of partial background, preserve aligned row buttons and context menu. Shorten Debug publication confirmation and selection toast, retain exact revision identity. Correct panel Import and More: guarded user-operated Windows JSON file chooser, compact JSON paste on Unix, unchanged active-editor palette import and reviewed commit. New exact Windows import-dialog grant; no generic path input, store or execution changes.
+
 - Rotate obsolete verified native debug revisions for the same profile at confirmed publication (old sessions assumed completed); preserve other profiles, edited definitions and backup. No native history cleanup, new permissions or background task.
 
 - Keep argument and environment removal and DAP option controls in standalone labeled vertical buttons to avoid clipping in narrow native docks. No event, store or grant changes.
