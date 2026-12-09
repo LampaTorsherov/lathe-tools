@@ -28,3 +28,6 @@ Editor layout refinement: argv, environment and advanced DAP option actions rend
 
 ### Publication vs inventory readiness
 The bridge commits or reuses a managed definition and reports `changed` and `reload_grace_ms`. After a successful replacement it waits 200 ms in the one-shot native child; no-op publication returns with zero grace. WASM validates the reply and rechecks the profile, then opens the native picker via the existing foreground-guarded operation. The serialized extension callback awaits the child, not a WASM sleep; this is not a host reload acknowledgement. Native selection remains manual and exact revision must be checked.
+
+### Installation and panel service actions
+Native keymap setup is explicit installer-only code, not a new WASM hot-path action. Check two default global declarations, append missing only if no conflicting declarations and consent given, preserve existing content/comments and backup. Existing capabilities operation exposes read-only declaration status; no proof of effective host key binding. All profile execution and debug lifecycle semantics unchanged. Panel buttons call existing import/export/cleanup/diagnostic handlers; panel-local import does not invoke native reveal.

@@ -32,7 +32,11 @@ pub fn hidden() {
 pub fn report() -> api::Result<()> {
     let ack = ACK_MS.with(Cell::get).map(|ms| format!("{ms}ms")).unwrap_or_else(|| "n/a".into());
     let last = LAST.with(|s| s.borrow().clone());
-    api::show_notification(api::NotificationLevel::Info, &format!("Host bridge: global LC={:?}; shown={}; hidden={}; pending={}; ViewShown ack={ack}\n{last}",
+    let keymap=match call("capabilities") {
+        Ok((_,reply))=>{let k=&reply["data"]["keymap"];format!("F9: {}; F10: {} (default keymap declarations)",k["f9"].as_str().unwrap_or("unknown"),k["f10"].as_str().unwrap_or("unknown"))},
+        Err(e)=>format!("Keymap check unavailable: {e}"),
+    };
+    api::show_notification(api::NotificationLevel::Info, &format!("Host bridge: global LC={:?}; shown={}; hidden={}; pending={}; ViewShown ack={ack}\n{keymap}\n{last}",
         STATE.with(Cell::get), SHOWN.with(Cell::get), HIDDEN.with(Cell::get), REQUESTED_AT.with(Cell::get).is_some()))
 }
 

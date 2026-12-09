@@ -1,5 +1,8 @@
 # Run from the extracted runner artifact, with Lathe closed. No downloads or build.
-param([string]$ExtensionsRoot = (Join-Path $env:LOCALAPPDATA 'Lathe\extensions'))
+param(
+    [string]$ExtensionsRoot = (Join-Path $env:LOCALAPPDATA 'Lathe\extensions'),
+    [ValidateSet('Prompt','Check','Install')][string]$KeymapMode = 'Prompt'
+)
 $ErrorActionPreference = 'Stop'
 if (Get-Process lathe-editor -ErrorAction SilentlyContinue) { throw 'Close Lathe completely before installation.' }
 $source = $PSScriptRoot
@@ -37,3 +40,29 @@ try {
 Write-Host "Installed $dest"
 if (Test-Path -LiteralPath $backup) { Write-Host "Previous extension retained: $backup" }
 Write-Host "Work directory untouched. If process grants are restricted, merge entries from $dest\host-bridge-grants.json into granted_extension_capabilities in user settings. Do not replace unrelated grants."
+
+# Installer-only operations; never add keymap-install to extension grants.
+# A custom install root may refer to a different config directory; don't guess.
+if ($root.TrimEnd('\') -ne [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Lathe\extensions')).TrimEnd('\')) {
+    Write-Warning 'Custom extension root: merge the documented F9/F10 keymap entries manually.'
+} else {
+    try {
+        $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+        $platform = switch ($arch) { 'AMD64' {'x86_64'} 'ARM64' {'aarch64'} default { throw "Unsupported client architecture: $arch" } }
+        $bridge = Join-Path $dest "native/windows-$platform/lathe-host-bridge.exe"
+        $reply = (& $bridge keymap-check | Out-String) | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or -not $reply.ok -or $reply.protocol -ne 1 -or $reply.version -ne "0.6.0") { throw "Keymap check: $($reply.error)" }
+        Write-Host "Keymap: F9=$($reply.data.f9); F10=$($reply.data.f10)"
+        if ($reply.data.can_install -eq $true) {
+            $add = $KeymapMode -eq 'Install'
+            if ($KeymapMode -eq 'Prompt') { $add = (Read-Host 'Add missing Lathe Tools keybindings, preserving existing keymap? [y/N]') -match '^(y|yes)$' }
+            if ($add) {
+                $result = (& $bridge keymap-install | Out-String) | ConvertFrom-Json
+                if ($LASTEXITCODE -ne 0 -or -not $result.ok) { throw "Keymap install: $($result.error)" }
+                Write-Host "Keymap ready. Changed=$($result.data.changed); backup=$($result.data.backup)"
+            } else { Write-Warning 'Missing F9/F10 bindings: merge the documented entries before using Manage or Debug.' }
+        } elseif ($reply.data.f9 -ne 'present' -or $reply.data.f10 -ne 'present') {
+            Write-Warning 'Conflicting keymap entries; nothing changed. Resolve manually before using Manage or Debug.'
+        }
+    } catch { Write-Warning "Keymap setup incomplete; extension installed. $($_.Exception.Message)" }
+}

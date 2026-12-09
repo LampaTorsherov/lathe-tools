@@ -2,7 +2,7 @@
 
 Three independent, language-neutral extensions for Lathe **1.28.0**: Run Configurations, Sidebar and TODO Explorer. No editor fork or required upstream change. Runtime is offline.
 
-**0.6.0 source release:** Run Configurations and Sidebar 0.6.0; TODO remains 0.2.0. The Windows native Host Bridge prerequisites passed probe.3 (9/9). The new implementation has not yet been compiled or smoke-tested. See [status](docs/STATUS.md) and [acceptance tests](docs/SMOKE_TEST.md#060-acceptance-current).
+**0.6.0 experimental branch:** Run Configurations and Sidebar 0.6.0; TODO remains 0.2.0. Windows user testing confirms native toggle after keymap setup, Go build and debugging after offline adapter migration. Full acceptance is not complete. See [status](docs/STATUS.md) and [acceptance tests](docs/SMOKE_TEST.md#060-acceptance-current).
 
 Run Configurations includes a unified selector, category tree, native field editor, optional Build/Run/Debug and reviewed exchange. Debug uses Lathe's own DAP engine and explicitly confirmed native picker selection, not a second debugger. The bridge is a bundled one-shot executable, not an installer dependency or daemon. Sidebar keeps its custom task bar and has a compact manager and per-argument/environment editor.
 
@@ -10,7 +10,17 @@ Run Configurations includes a unified selector, category tree, native field edit
 
 Download `lathe-tools-installed` or `extension-installed-run-configurations` from a successful [GitHub Actions](https://github.com/LampaTorsherov/lathe-tools/actions) run for 0.6.0. Extract outside the installed directory, close Lathe completely, and run the runner's included `install.ps1` (Windows) or `sh install.sh` (Linux/macOS). **Do not copy the unmodified runner manifest directly**: the script adds exact absolute native executable permissions. Preserve work directories and back up configuration JSON before upgrading. Other two extensions can be copied normally into `extensions/installed`. No Rust on the user machine.
 
-Merge `examples/keymap.json` into the native keymap (unchanged from probe.3). Grant the regular Lathe capabilities and, if restricted, merge only relevant exact entries from the generated `host-bridge-grants.json`. Windows `process:exec` works with the probe.3 scheme. Unix paths and backends need real-world tests. No broad wildcard process grant.
+The runner installer checks the two fixed declarations in the default user keymap and offers to add missing entries. Decline or use `-KeymapMode Check` (Windows) / `LATHE_KEYMAP_MODE=check` (Unix) for check only; explicit unattended opt-in is `-KeymapMode Install` / `LATHE_KEYMAP_MODE=install`. Existing JSONC, comments and other shortcuts are preserved; conflicts, malformed files and custom installation roots require manual merge of `examples/keymap.json`. Backups are retained for existing files. Grant the regular Lathe capabilities and, if restricted, merge only relevant exact entries from the generated `host-bridge-grants.json`. Windows `process:exec` works with the probe.3 scheme. Unix paths and backends need real-world tests. No broad wildcard process grant.
+
+### Offline native debugging (Windows)
+
+Lathe maintains its own `debug_adapters` cache; installing `dlv.exe` on PATH does not supply the Go `delve-shim-dap` adapter. If migrating from Zed, with both editors closed, copy the existing compatible cache (without deleting destination files):
+
+```bat
+robocopy "%LOCALAPPDATA%\Zed\debug_adapters" "%LOCALAPPDATA%\Lathe\debug_adapters" /E
+```
+
+Keep the versioned directory layout, e.g. `debug_adapters/delve-shim-dap/delve-shim-dap_<version>/delve-shim-dap.exe`. Use a matching platform and compatible version from a trusted source; the installer does not fetch or replace adapters. Delve must also be available as required by the host. A work Windows machine reported `error deserializing latest release` even with `dlv version` working; native Debug worked after migrating the cache. Lathe may attempt GitHub release lookup before its local-cache fallback. This is native adapter provisioning, not a Run Configurations publisher failure.
 
 - [Run Configurations usage](extensions/run-configurations/README.md)
 - [Sidebar usage](extensions/sidebar/README.md)
@@ -19,4 +29,4 @@ Merge `examples/keymap.json` into the native keymap (unchanged from probe.3). Gr
 
 CI tests and builds six native targets and three WASM crates, checks the packaging, and uploads real resolved lockfiles. Commit those lockfiles from a successful CI run. Read `AGENTS.md` before changing the project.
 
-For the 0.6.0 experimental UI correction and multi-main Go sample, see [Smoke test](docs/SMOKE_TEST.md). Keep `experiment/host-bridge` separate until CI and runtime acceptance. Generated native debug entries can be explicitly cleaned via the runner palette; no automatic native session control.
+For the 0.6.0 experimental UI correction and multi-main Go sample, see [Smoke test](docs/SMOKE_TEST.md). Keep `experiment/host-bridge` separate until CI and runtime acceptance. Generated native debug entries can be explicitly cleaned via the runner panel or palette; no automatic native session control.

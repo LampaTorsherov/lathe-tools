@@ -41,3 +41,6 @@ Review remains the default. A deliberate trusted-source toggle for the current i
 
 ### Debug inventory handoff
 Disk publication is not proof of native inventory reload. After explicit publication, give changed files a 200 ms grace period in the native publisher (Lathe v1.28.0 configuration watcher interval 100 ms), then open the picker once. Unchanged publication adds no grace period. No extra handoff confirmation. Validate the reported grace period; do not claim inventory readiness. Never auto-select stale history. Show exact revision and manual reopen fallback. Profile action controls follow the name on the right, with full name in tooltip; verify visibility in narrow docks.
+
+### Work-machine local acceptance follow-up
+Expose cleanup/import and other service actions in the runner panel, preserve existing review and confirmation. Longer profile labels and right-aligned actions where host permits; no fake padding or promise of full-width native clickable highlight. Installer checks fixed default F9/F10 declarations and offers safe addition of missing bindings; never overwrite conflicts, preserve existing JSONC and backups, no new extension write grants. Document offline native DAP cache migration. SSH deferred by user until local fixes accepted.

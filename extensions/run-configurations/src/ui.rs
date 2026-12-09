@@ -63,16 +63,17 @@ fn profile_menu(p: &Profile) -> Vec<(&'static str,&'static str)> {
     menu
 }
 fn tree_profile(v: &mut ViewBuilder, p: &Profile, active: bool, indent: u8) {
-    // Keep a compact label followed by independent action buttons. The
-    // native ListItem has no action slots and scroll rows can overflow;
-    // avoid a flex spacer and retain the full name in the tooltip.
+    // The host gives Row the available width but not ListItem's wrapper.
+    // Keep the label bounded and use the Row's spacer for trailing actions.
+    // Full name and context menu remain available if a narrow dock scrolls.
     v.nested(true, |r| {
-        let mut row = api::list_row(&format!("select-{}",p.id),&short(&p.label,18),None);
+        let mut row = api::list_row(&format!("select-{}",p.id),&short(&p.label,32),None);
         row.indent=indent; row.selected=active;
         row.icon=Some(if p.debug.is_some() { "debug" } else if p.can_run() { "terminal" } else { "tool_hammer" }.into());
         row.tooltip=Some(format!("{}{}",p.label,if active {" · Active"}else{""}));
         r.push(NodeKind::ListItem(row));
         r.menu(&profile_menu(p));
+        r.spacer();
         button(r,&format!("edit-{}",p.id),"",Some("pencil"),"Edit",false);
         button(r,&format!("delete-{}",p.id),"",Some("close"),"Delete",false);
         button(r,&format!("more-{}",p.id),"",Some("ellipsis"),"More actions",false);
@@ -82,6 +83,7 @@ fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {
     v.nested(true,|r| {
         r.text("Configurations",TextStyle::Heading).spacer();
         button(r,"add","",Some("plus"),"New configuration",store.profiles.len()>=MAX_PROFILES);
+        button(r,"import","",Some("arrow_down"),"Import from active file",false);
         button(r,"export","",Some("arrow_up"),"Export profiles",store.profiles.is_empty());
         button(r,"refresh","",Some("rotate_cw"),"Refresh",false);
     });
@@ -94,6 +96,10 @@ fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {
             if p.debug.is_some() { button(r,&format!("active-debug-{}",p.id),"",Some("debug"),"Debug active profile",false); }
             if p.build.is_some() { button(r,&format!("active-build-{}",p.id),"",Some("tool_hammer"),"Build active profile",false); }
         }
+    });
+    v.nested(true,|r| {
+        button(r,"cleanup-debug","Clean Debug",None,"Clean generated debug scenarios",false);
+        button(r,"panel-actions","More",Some("ellipsis"),"Panel and host bridge actions",false);
     }).divider();
     if store.profiles.is_empty() { v.text("Create a configuration with +.",TextStyle::Muted); }
     v.scrolling(|v| {
@@ -340,6 +346,26 @@ fn profile_action(store:&mut Store,id:u64,action:&str)->api::Result<()> {
         _=>return Err("Unknown configuration action".into()),
     } Ok(())
 }
+fn panel_actions()->api::Result<()> {
+    let mut items=vec![
+        PickItem{id:"import".into(),label:"Import from Active File".into(),detail:None},
+        PickItem{id:"export".into(),label:"Export Profiles".into(),detail:None},
+        PickItem{id:"cleanup".into(),label:"Clean Generated Debug Scenarios".into(),detail:None},
+        PickItem{id:"refresh".into(),label:"Refresh".into(),detail:None},
+        PickItem{id:"capabilities".into(),label:"Host Bridge: Capabilities".into(),detail:None},
+        PickItem{id:"diagnostics".into(),label:"Host Bridge: Diagnostics".into(),detail:None},
+        PickItem{id:"benchmark".into(),label:"Host Bridge: Benchmark".into(),detail:None},
+    ];
+    if UI.with(|u|u.borrow().last_export.is_some()) {
+        items.insert(2,PickItem{id:"open-last-export".into(),label:"Open Last Export (Local Window)".into(),detail:None});
+    }
+    match api::quick_pick("Run Configurations actions",&items)?.as_deref(){
+        Some("import")=>prepare_import(),Some("export")=>prepare_export(),
+        Some("cleanup")=>host::cleanup_debug(),Some("open-last-export")=>open_last_export(),
+        Some("capabilities")=>host::capabilities(),Some("diagnostics")=>host::report(),Some("benchmark")=>host::startup(),
+        Some("refresh")|None=>Ok(()),_=>Err("Unknown panel action".into()),
+    }
+}
 fn main_event(id:&str,event:&ViewEvent)->api::Result<()> {
     ensure_no_draft()?;
     let mut store=storage::load()?;
@@ -347,7 +373,8 @@ fn main_event(id:&str,event:&ViewEvent)->api::Result<()> {
     if let ViewEvent::MenuChosen(action)=event { let id=id.strip_prefix("select-").ok_or("Invalid menu target")?.parse().map_err(|_|"Invalid profile ID")?;return profile_action(&mut store,id,action); }
     if !matches!(event,ViewEvent::Clicked){return Ok(());}
     match id{
-        "add"=>begin_new()?,"pick"=>pick_profile()?,"export"=>prepare_export()?,"open-last-export"=>open_last_export()?,
+        "add"=>begin_new()?,"pick"=>pick_profile()?,"import"=>prepare_import()?,"export"=>prepare_export()?,"open-last-export"=>open_last_export()?,
+        "cleanup-debug"=>host::cleanup_debug()?,"panel-actions"=>panel_actions()?,
         "refresh"=>{},
         _=>{let (kind,id)=id.rsplit_once('-').ok_or("Unknown action")?;let id=id.parse::<u64>().map_err(|_|"Invalid profile ID")?;let action=if let Some(a)=kind.strip_prefix("active-"){if store.active!=Some(id){return Err("Active configuration changed".into());}a}else{kind};profile_action(&mut store,id,action)?;},
     } Ok(())
@@ -358,13 +385,14 @@ pub fn on_event(id:&str,event:&ViewEvent)->api::Result<()> {
     refresh_status().and(render())
 }
 
-pub fn import_file()->api::Result<()> {
+fn prepare_import()->api::Result<()> {
     ensure_no_draft()?;storage::load()?;
     let buffer=api::active_buffer()?.ok_or("Open the exchange JSON in a text editor, then invoke Import from Active File")?;
     let entries=exchange::parse(&buffer.text)?;
     UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,true));});
-    crate::refresh()?;host::reveal_panel()
+    Ok(())
 }
+pub fn import_file()->api::Result<()> {prepare_import()?;crate::refresh()?;host::reveal_panel()}
 fn start_export(entries:Vec<exchange::Portable>)->api::Result<()> {if entries.is_empty(){return Err("Nothing to export".into());}UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,false));});Ok(())}
 fn prepare_export()->api::Result<()>{ensure_no_draft()?;let store=storage::load()?;start_export(store.profiles.iter().map(exchange::Portable::from).collect())}
 pub fn begin_export()->api::Result<()>{prepare_export()?;crate::refresh()?;host::reveal_panel()}

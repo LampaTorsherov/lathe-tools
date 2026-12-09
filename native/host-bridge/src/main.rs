@@ -1,5 +1,6 @@
 //! Narrow, one-shot client-local host bridge. No shell, arbitrary key or path arguments.
 mod publisher;
+mod keymap;
 #[cfg(windows)]
 mod windows_host;
 #[cfg(target_os="linux")]
@@ -19,7 +20,9 @@ fn dispatch(args: &[String]) -> Result<Value> {
         "ping" => Ok(json!({"pong": true})),
         "capabilities" => Ok(json!({"os": std::env::consts::OS, "arch": std::env::consts::ARCH,
             "hotkeys": cfg!(windows) || cfg!(target_os="macos") || (cfg!(target_os="linux") && std::env::var_os("DISPLAY").is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none()), "publish": true,
-            "addressed_debug": false})),
+            "addressed_debug": false, "keymap": keymap::diagnostics()})),
+        "keymap-check" => keymap::check(),
+        "keymap-install" => keymap::install(),
         "publish" => publisher::publish(),
         "cleanup-list" => publisher::cleanup_list(),
         "cleanup" => publisher::cleanup(),

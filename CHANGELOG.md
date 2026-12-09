@@ -82,3 +82,8 @@ Initial uncompiled two-extension prototype.
 
 ### 0.6.0 — conditional debug reload grace (unreleased)
 - Replace the extra handoff picker with a 200 ms native post-replacement grace period, grounded in the v1.28.0 configuration watcher interval. No-op publication adds no wait. Validate changed/grace reply and recheck profile, then open the native picker once; exact revision selection remains manual. No new grants or storage changes.
+
+### 0.6.0 — experimental panel/install follow-up
+- Longer profile labels, trailing action alignment attempt, direct Import and Clean Debug, panel service menu.
+- Default keymap check and optional conflict-safe installer append (JSONC preserved, backup, repeat idempotent); read-only bridge declaration diagnostics.
+- Offline Windows DAP cache migration documented; no changes to task execution or debug publication policy.

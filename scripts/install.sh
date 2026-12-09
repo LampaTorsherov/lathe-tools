@@ -43,3 +43,33 @@ if ! mv "$stage" "$dest"; then
 fi
 trap - EXIT HUP INT TERM
 printf 'Installed %s\nPrevious extension, if any: %s\nWork untouched. If restricted, merge host-bridge-grants.json into granted_extension_capabilities.\n' "$dest" "$backup"
+
+# Direct installer operations only: no additional WASM grants. If the custom
+# root is not the standard root, don't infer the corresponding config path.
+keymap_mode=${LATHE_KEYMAP_MODE:-prompt}
+case "$keymap_mode" in prompt|check|install) ;; *) echo 'Invalid LATHE_KEYMAP_MODE (prompt/check/install)' >&2; exit 1 ;; esac
+if [ "$root" != "$default_root" ]; then
+  echo 'Custom extension root: merge the documented F9/F10 bindings manually.' >&2
+else
+  case $(uname -m) in x86_64|amd64) arch=x86_64 ;; arm64|aarch64) arch=aarch64 ;; *) arch=unsupported ;; esac
+  bridge=$dest/native/$os-$arch/lathe-host-bridge
+  if [ -x "$bridge" ] && reply=$("$bridge" keymap-check); then
+    printf '%s\n' "$reply"
+    # The fixed JSON protocol emits a boolean; never eval its output.
+    case "$reply" in
+      *'"can_install":true'*)
+        add=no
+        if [ "$keymap_mode" = install ]; then add=yes
+        elif [ "$keymap_mode" = prompt ] && [ -t 0 ]; then
+          printf 'Add missing Lathe Tools keybindings, preserving existing keymap? [y/N] '
+          if IFS= read -r answer; then case "$answer" in y|Y|yes|YES) add=yes ;; esac; fi
+        fi
+        if [ "$add" = yes ]; then
+          if ! "$bridge" keymap-install; then echo 'Keymap setup failed; extension installed. Merge manually.' >&2; fi
+        else echo 'Missing F9/F10 bindings: merge manually before using Manage or Debug.' >&2; fi ;;
+      *'"conflict"'*) echo 'Conflicting keymap entries; nothing changed. Resolve manually.' >&2 ;;
+    esac
+  else
+    echo 'Keymap check unavailable; extension installed. Merge manually.' >&2
+  fi
+fi

@@ -48,7 +48,7 @@ fn mask_comments(input: &str) -> Result<Vec<u8>> {
     }
     Ok(out)
 }
-fn normalize(input: &str) -> Result<(String, usize, bool)> {
+pub(crate) fn normalize(input: &str) -> Result<(String, usize, bool)> {
     let mut out=mask_comments(input)?;
     let mut i;
     let mut string;
@@ -100,7 +100,7 @@ fn append(input: &str, scenario: &Value) -> Result<Option<String>> {
 
 // The request and target are fixed locations. Resolve the real default Lathe
 // data directory, not arbitrary paths supplied by the request or CLI.
-fn roots() -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+pub(crate) fn roots() -> Result<(std::path::PathBuf, std::path::PathBuf)> {
     use std::{path::PathBuf, env};
     let path = |name: &str| env::var_os(name).filter(|s| !s.is_empty()).map(PathBuf::from).ok_or_else(|| format!("{name} unavailable"));
     #[cfg(windows)] let (data, config) = (path("LOCALAPPDATA")?.join("Lathe"), path("APPDATA")?.join("Lathe"));
@@ -114,7 +114,7 @@ fn roots() -> Result<(std::path::PathBuf, std::path::PathBuf)> {
     if !data.is_absolute() || !config.is_absolute() { return Err("Lathe standard paths are not absolute".into()); }
     Ok((data.join("extensions"),config))
 }
-fn read_limited(path: &std::path::Path, max: usize) -> Result<String> {
+pub(crate) fn read_limited(path: &std::path::Path, max: usize) -> Result<String> {
     use std::{fs,io::Read};
     if !fs::symlink_metadata(path).map_err(|e|format!("{}: {e}",path.display()))?.file_type().is_file() { return Err("Expected a regular file, not a symlink".into()); }
     let f=fs::File::open(path).map_err(|e|e.to_string())?;
@@ -271,15 +271,16 @@ pub fn publish() -> Result<Value> {
     let reload_grace_ms = wait_for_reload(true);
     Ok(json!({"path":path,"backup":backup,"label":label,"changed":true,"removed":removed,"reload_grace_ms":reload_grace_ms}))
 }
-fn replace_with_backup(path:&std::path::Path,original:&str,updated:&str)->Result<std::path::PathBuf>{
+pub(crate) fn replace_with_backup(path:&std::path::Path,original:&str,updated:&str)->Result<std::path::PathBuf>{
     use std::{fs::{self,OpenOptions},io::Write,time::{SystemTime,UNIX_EPOCH}};
     let metadata=fs::symlink_metadata(path).map_err(|e|e.to_string())?;
-    if !metadata.file_type().is_file(){return Err("Global debug.json is not a regular file".into());}
+    if !metadata.file_type().is_file(){return Err("Configuration is not a regular file".into());}
     let read=||read_limited(path,MAX_BYTES);
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
     let suffix = format!("{}.{}", std::process::id(), stamp);
-    let backup = path.with_file_name(format!("debug.json.lathe-tools-{suffix}.bak"));
-    let temp = path.with_file_name(format!("debug.json.lathe-tools-{suffix}.tmp"));
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or("Invalid configuration filename")?;
+    let backup = path.with_file_name(format!("{name}.lathe-tools-{suffix}.bak"));
+    let temp = path.with_file_name(format!("{name}.lathe-tools-{suffix}.tmp"));
     fn write_new(path: &std::path::Path, contents: &str, permissions: fs::Permissions) -> Result<()> {
         let mut f = OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| e.to_string())?;
         f.set_permissions(permissions).map_err(|e| e.to_string())?;
@@ -289,7 +290,7 @@ fn replace_with_backup(path:&std::path::Path,original:&str,updated:&str)->Result
     let replace = (|| {
         write_new(&temp, updated, metadata.permissions())?;
         // Optimistic comparison, not a cross-editor transaction. Close debug.json before testing.
-        if read()? != original { return Err("debug.json changed during publication; no replacement performed".into()); }
+        if read()? != original { return Err("Configuration changed during publication; no replacement performed".into()); }
         fs::rename(&temp, &path).map_err(|e| format!("Atomic replacement failed: {e}"))?;
         Ok::<(), String>(())
     })();
