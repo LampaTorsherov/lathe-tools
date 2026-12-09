@@ -103,7 +103,7 @@ pub fn run(p: &Profile) -> api::Result<()> {
 }
 
 // Immutable content-based revision. An exact label collision with different
-// content is refused by the publisher; historical names never get overwritten.
+// content is refused; older verified definitions of this profile are rotated.
 fn revision(bytes: &[u8]) -> u64 { bytes.iter().fold(0xcbf29ce484222325u64, |h,b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)) }
 pub fn scenario(p: &Profile) -> api::Result<Value> {
     p.validate()?;
@@ -137,10 +137,10 @@ pub fn debug(p: &Profile) -> api::Result<()> {
     let label = scenario["label"].as_str().ok_or("Missing scenario label")?.to_string();
     // Explicit publication and a final native picker selection. Never auto
     // type or confirm an unverified native result. Preserve user configs.
-    let items = [api::PickItem { id:"publish".into(), label:"Publish & open native Debug Picker".into(), detail:Some(label.clone()) },
+    let items = [api::PickItem { id:"publish".into(), label:"Publish (replace old revisions) & open Debug Picker".into(), detail:Some(label.clone()) },
         api::PickItem { id:"export".into(), label:"Export native debug JSON instead".into(), detail:Some("Manual merge into global debug.json".into()) },
         api::PickItem { id:"cancel".into(), label:"Cancel".into(), detail:None }];
-    let title = if !p.env.is_empty() || p.debug.as_ref().is_some_and(|d| !d.options.is_empty()) { "Debug: writes env/adapter options in plaintext. Close global debug.json first." } else { "Debug: close global debug.json before publishing" };
+    let title = if !p.env.is_empty() || p.debug.as_ref().is_some_and(|d| !d.options.is_empty()) { "Debug: old revisions assumed finished; env/options plaintext. Close debug.json first." } else { "Debug: old revisions assumed finished. Close global debug.json before publishing" };
     match api::quick_pick(title, &items)?.as_deref() {
         Some("publish") => {
             // Check the snapshot after the confirmation; never publish stale data.

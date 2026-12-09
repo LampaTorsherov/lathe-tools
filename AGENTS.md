@@ -53,3 +53,6 @@ Use standalone labeled buttons for per-argument, environment and DAP option remo
 
 ## Acceptance feedback refinement (0.6.0)
 User reports Go preset standalone Build splits `-gcflags=all=-N -l`; Run and Debug work. Host terminal uses `ShellBuilder::build_no_quote`, so explicit target strategy must preserve argv. Do not edit stored args or infer target from client. Quick Pick separates action labels from select labels; compact row controls precede label because native list rows lack action slots; retain right-click menu. Generated debug names use readable [Lathe Tools] prefix; cleanup accepts both old/new verified revisions. Explicit session-local trust opt-in for reviewed-by-user source; no persistent bypass or auto-run. Remaining acceptance checks pending.
+
+## Debug revision rotation (0.6.0)
+User explicitly authorizes retiring old revisions at confirmed new Debug publication, assuming older sessions have finished. Rotate only hash-matching definitions of the same stable local profile ID (legacy and current labels), preserve other profiles/edited content, retain backup and fail closed on conflicts. No background deletion or native history mutation. The assumption does not imply actual session lifecycle detection.

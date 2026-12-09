@@ -2,6 +2,8 @@
 
 ## 0.6.0 — experimental, acceptance pending
 
+- Rotate obsolete verified native debug revisions for the same profile at confirmed publication (old sessions assumed completed); preserve other profiles, edited definitions and backup. No native history cleanup, new permissions or background task.
+
 - Keep argument and environment removal and DAP option controls in standalone labeled vertical buttons to avoid clipping in narrow native docks. No event, store or grant changes.
 
 - Recover from stale aggregate panel lifecycle across projects: explicit Manage/Resume Toggle independent of LC, user choice for ambiguous external reveals, no reveal on in-panel export, propagated errors. No native bridge/grant changes.

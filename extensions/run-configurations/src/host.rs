@@ -135,7 +135,7 @@ pub fn publish(scenario: &Value) -> api::Result<()> {
     let _ = fs::remove_file(PATH);
     let (elapsed, reply) = result?;
     if reply["data"]["label"] != scenario["label"] { return Err("Native publisher returned a different scenario identity".into()); }
-    LAST.with(|s| *s.borrow_mut() = format!("publish process={elapsed}ms; {}", reply["data"]["changed"]));
+    LAST.with(|s| *s.borrow_mut() = format!("publish process={elapsed}ms; changed={}; removed={}", reply["data"]["changed"], reply["data"]["removed"]));
     Ok(())
 }
 pub fn startup() -> api::Result<()> { execute("ping", true) }

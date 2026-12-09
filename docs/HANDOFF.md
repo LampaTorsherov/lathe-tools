@@ -96,3 +96,6 @@ User reports Remove still invisible in all argument editors, Add visible. Fix la
 
 ### Latest 0.6.0 acceptance feedback
 Remain on `experiment/host-bridge` over editor-controls. User reports standalone Go Build flag split, Run and Debug work, requests shorter Edit, distinct selector, readable generated labels, action/selection differentiation, per-profile actions, trusted import override. Source correction reuses explicit target chain transports, new [Lathe Tools] debug label plus compatible cleanup, common import trust mode, and compact button row. Other checks deferred until morning; no complete smoke or release. See STATUS/SMOKE_TEST.
+
+## Debug revision rotation (0.6.0, experimental)
+User requested automatic retirement of old debug revisions when a new one is published, assuming previous sessions have completed. Existing explicit Publish confirmation covers the replacement. Native publisher rotates by stable local ID and validated content hash across old/new labels; backup and single file replacement, no background cleanup or native history mutation. Resetting the private store can reuse IDs: clean generated definitions before reset. Manual cleanup stays. Base: acceptance-fixes, branch experiment/host-bridge; source-only, CI/runtime pending.

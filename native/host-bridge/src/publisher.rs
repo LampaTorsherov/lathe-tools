@@ -1,4 +1,4 @@
-//! Additive immutable debug scenario publication. Preserve existing JSONC bytes.
+//! Revisioned debug scenario publication. Rotate verified definitions of the same profile.
 use crate::Result;
 use serde_json::{Value, json};
 
@@ -131,7 +131,7 @@ fn installed_roots() -> Result<(std::path::PathBuf,std::path::PathBuf)> {
 // A revision label is generated from the exact serialized native scenario
 // excluding label. Never classify merely by the LT- prefix. Edited scenarios,
 // arbitrary user labels and old probe fixtures are deliberately excluded.
-fn managed_label(v:&Value)->Option<&str> {
+fn managed_identity(v:&Value)->Option<(u64,&str)> {
     if v.get("adapter").and_then(Value::as_str).is_none_or(|a|a.trim().is_empty())||!matches!(v.get("request").and_then(Value::as_str),Some("launch"|"attach")){return None;}
     let label=v.get("label")?.as_str()?;
     let (identity,name)=if let Some(rest)=label.strip_prefix("LT-") {
@@ -146,7 +146,10 @@ fn managed_label(v:&Value)->Option<&str> {
     let mut content=v.clone();content.as_object_mut()?.remove("label");
     let bytes=serde_json::to_vec(&content).ok()?;
     let actual=bytes.iter().fold(0xcbf29ce484222325u64,|h,b|(h^u64::from(*b)).wrapping_mul(0x100000001b3));
-    if format!("{actual:016x}")==hash {Some(label)}else{None}
+    if format!("{actual:016x}")==hash {Some((n,label))}else{None}
+}
+fn managed_label(v:&Value)->Option<&str> {
+    managed_identity(v).map(|(_,label)|label)
 }
 fn candidates(input:&str)->Result<Vec<String>> {
     let(clean,_,_)=normalize(input)?;
@@ -211,6 +214,28 @@ pub fn cleanup()->Result<Value>{
     let backup=replace_with_backup(&path,&original,&updated)?;
     Ok(json!({"removed":labels.len(),"backup":backup}))
 }
+// A confirmed publication supersedes completed revisions of the same stable
+// local profile ID. Never remove by name or prefix alone. Validate collisions
+// before planning any removal; commit the final JSONC only once.
+fn rotate(input: &str, scenario: &Value) -> Result<(Option<String>, usize)> {
+    let (profile_id, label) = managed_identity(scenario).ok_or("Invalid managed scenario revision")?;
+    if input.len() > MAX_BYTES { return Err("debug.json too large".into()); }
+    let (clean, _, _) = normalize(input)?;
+    let entries: Vec<Value> = serde_json::from_str(&clean).map_err(|e| e.to_string())?;
+    if entries.iter().any(|v| !v.is_object()) { return Err("Expected an array of scenario objects".into()); }
+    let matches: Vec<_> = entries.iter().filter(|v| v.get("label").and_then(Value::as_str) == Some(label)).collect();
+    if !matches.is_empty() && (matches.len() != 1 || matches[0] != scenario) {
+        return Err("Scenario label already exists with different content or duplicates; refusing overwrite".into());
+    }
+    let obsolete: Vec<String> = entries.iter().filter_map(|v| {
+        let (id, old_label) = managed_identity(v)?;
+        (id == profile_id && old_label != label).then(|| old_label.to_string())
+    }).collect();
+    let removed = obsolete.len();
+    let pruned = remove_selected(input, &obsolete)?;
+    let updated = append(pruned.as_deref().unwrap_or(input), scenario)?;
+    Ok((updated.or(pruned), removed))
+}
 pub fn publish() -> Result<Value> {
     let (root,config)=installed_roots()?;
     let request=root.join("work/lathe-run-configurations/debug-publish-request.json");
@@ -222,11 +247,12 @@ pub fn publish() -> Result<Value> {
     if !metadata.file_type().is_file(){return Err("Global debug.json is not a regular file".into());}
     let read=||read_limited(&path,MAX_BYTES);
     let original=read()?;
-    let Some(updated) = append(&original, &scenario)? else {
-        return Ok(json!({"path":path,"label":label,"changed":false}));
+    let (updated, removed) = rotate(&original, &scenario)?;
+    let Some(updated) = updated else {
+        return Ok(json!({"path":path,"label":label,"changed":false,"removed":0}));
     };
     let backup=replace_with_backup(&path,&original,&updated)?;
-    Ok(json!({"path":path,"backup":backup,"label":label,"changed":true}))
+    Ok(json!({"path":path,"backup":backup,"label":label,"changed":true,"removed":removed}))
 }
 fn replace_with_backup(path:&std::path::Path,original:&str,updated:&str)->Result<std::path::PathBuf>{
     use std::{fs::{self,OpenOptions},io::Write,time::{SystemTime,UNIX_EPOCH}};
@@ -284,6 +310,52 @@ mod tests {
         let a=generated();let label=a["label"].as_str().unwrap().to_string();
         let src=format!("[{}, /* preserve */ ]",a);let out=remove_selected(&src,&[label.clone()]).unwrap().unwrap();assert!(out.contains("/* preserve */"));
         assert!(remove_selected(&format!("[{},{}]",a,a),&[label]).is_err());
+    }
+    fn revision(id: u64, name: &str, program: &str, legacy: bool) -> Value {
+        let mut v = json!({"adapter":"Delve","program":program,"request":"launch"});
+        let bytes = serde_json::to_vec(&v).unwrap();
+        let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h,b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3));
+        v["label"] = json!(if legacy { format!("LT-{id}-{hash:016x} {name}") } else { format!("[Lathe Tools] {name} · {id}-{hash:016x}") });
+        v
+    }
+    #[test]
+    fn rotation_preserves_other_profiles_user_entries_and_edited_definitions() {
+        let a = revision(1,"Old name","a",true);
+        let b = revision(1,"App","b",false);
+        let other = revision(2,"App","a",false);
+        let mut edited = revision(1,"App","c",false);
+        edited["program"] = json!("user edit");
+        let user = json!({"label":"LatheProbe-A","program":"manual"});
+        let next = revision(1,"New name","d",false);
+        let input = format!("[// keep top\n{}, /* keep middle */ {}, {}, {}, {},] // eof\n",a,b,other,edited,user);
+        let (output, removed) = rotate(&input,&next).unwrap();
+        assert_eq!(removed,2);
+        let output = output.unwrap();
+        assert!(output.contains("// keep top") && output.contains("/* keep middle */") && output.ends_with("// eof\n"));
+        let actual: Vec<Value> = serde_json::from_str(&normalize(&output).unwrap().0).unwrap();
+        assert_eq!(actual,vec![other,edited,user,next.clone()]);
+        assert_eq!(rotate(&output,&next).unwrap(),(None,0));
+    }
+    #[test]
+    fn rotation_cleans_old_revisions_when_current_already_exists() {
+        let old = revision(1,"App","old",true);
+        let current = revision(1,"App","new",false);
+        let (out, removed) = rotate(&format!("[{},{}]", old,current),&current).unwrap();
+        assert_eq!(removed,1);
+        let out = out.unwrap();
+        let actual: Vec<Value> = serde_json::from_str(&normalize(&out).unwrap().0).unwrap();
+        assert_eq!(actual,vec![current]);
+    }
+    #[test]
+    fn rotation_refuses_conflicts_duplicates_and_unverified_target() {
+        let old = revision(1,"App","old",true);
+        let next = revision(1,"App","new",false);
+        let mut conflict = next.clone(); conflict["program"] = json!("manual edit");
+        assert!(rotate(&format!("[{},{}]",old,conflict),&next).is_err());
+        assert!(rotate(&format!("[{},{}]",old,old),&next).is_err());
+        assert!(rotate(&format!("[{},{}]",next,next),&next).is_err());
+        assert!(rotate("[]",&conflict).is_err());
+        assert!(rotate("[",&next).is_err());
     }
     fn scenario() -> Value { json!({"label": "LT-1-test", "program": "test"}) }
     #[test]

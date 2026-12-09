@@ -53,3 +53,6 @@ Narrow-dock layout regression (0.6.0): use standalone text Button nodes in the c
 
 ## 0.6.0 standalone Build / row control correction
 Tagged `crates/terminal_view/src/terminal_panel.rs::prepare_task_for_spawn` calls `ShellBuilder::build_no_quote`; `crates/util/src/shell_builder.rs` concatenates command and args without quoting. This accounts for observed Go flag splitting. Explicit Windows target uses encoded one-step script for Build and two-step for Run; explicit POSIX target quotes the whole sh payload for a POSIX outer shell. Custom/separate commands remain legacy raw host task semantics, target shell unavailable in extension context. Tagged WIT `list-item-node` has icon, detail, menu but no action slots; renderer attaches menu to right-click, so separate sibling buttons are necessary; actual narrow layout unverified. Quick Pick only supports id/label/detail, no native headers or icon groups. `IconName` confirms pencil, close, ellipsis, chevron_up_down.
+
+## Debug revision rotation (local code, no new host API)
+The existing publish operation also removes obsolete verified definitions of the same local profile ID after explicit confirmation. No lifecycle API or new permission is assumed. The reply adds a removed count to diagnostics; native history is not affected. Existing backup and optimistic comparison apply.
