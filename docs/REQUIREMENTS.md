@@ -35,3 +35,6 @@ Compact single-row reviewed exchange, explicit labeled argument count controls, 
 Native Toggle must remain usable from the status picker even when aggregate LC is stale. Manage and Resume are explicit Toggle actions, not guaranteed idempotent Show. For external reveal with uncertain visibility ask the user; preserve drafts and native fallback. No automatic repeat input. Do not claim per-workspace visibility from one OS window.
 
 Editor acceptance: all Add/Remove actions for argv and environment, and add/edit/remove for DAP options, must remain visible and operable in a narrow native dock. Prefer reliable standalone labeled buttons over horizontal rows that clip controls.
+
+### 0.6.0 acceptance refinements
+Review remains the default. A deliberate trusted-source toggle for the current import snapshot may enable direct selection, but may not import automatically or persist across sessions. Profile selector must differ from category expansion, picker actions visibly distinct from profile selection, and profile Edit/Delete/More directly accessible in addition to context menu. Generated native debug labels must expose readable profile name and origin while preserving revision identity and safe explicit cleanup. Build with explicit target strategy must preserve argv including the Go gcflags argument; no manual quoting in saved data.

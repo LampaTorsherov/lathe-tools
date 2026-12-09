@@ -11,8 +11,8 @@ fn task(p: &Profile, suffix: &str, command: String, args: Vec<String>) -> api::T
 
 pub fn build(p: &Profile) -> api::Result<()> {
     p.validate()?;
-    let b = p.build.as_ref().ok_or("No build configured")?;
-    api::spawn_task(&task(p, "Build", b.command.clone(), b.args.clone()))
+    let (cmd,args) = build_spec(p)?;
+    api::spawn_task(&task(p, "Build", cmd, args))
 }
 
 // POSIX shell argv quoting, including empty strings, whitespace and single quotes.
@@ -53,6 +53,31 @@ fn b64(data: &[u8]) -> String {
     }
     out
 }
+// Lathe v1.28.0 uses ShellBuilder::build_no_quote for terminal tasks.
+// A Windows encoded script is a single whitespace-free transport argument;
+// preserve actual argv via ProcessStartInfo, not user-supplied shell quoting.
+fn windows_steps(steps: &[(&str, &[String])]) -> Result<(String, Vec<String>), String> {
+    let mut script = String::from("$ErrorActionPreference='Stop'; ");
+    for (cmd,args) in steps { script.push_str(&ps_step(cmd,args)); }
+    script.push_str("exit 0");
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = b64(&bytes);
+    if encoded.len() > 24000 { return Err("Windows task too long; use a project script".into()); }
+    Ok(("powershell.exe".into(), vec!["-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(), "-EncodedCommand".into(), encoded]))
+}
+// The host joins the outer argv without quoting, so quote the entire sh -c
+// payload as one outer-shell argument too. The target shell must be POSIX.
+fn posix_script(script: String) -> (String, Vec<String>) {
+    ("sh".into(), vec!["-c".into(), sh_quote(&script)])
+}
+fn build_spec(p: &Profile) -> Result<(String, Vec<String>), String> {
+    let b = p.build.as_ref().ok_or("No build configured")?;
+    match p.chain {
+        Chain::Separate => Ok((b.command.clone(), b.args.clone())),
+        Chain::Windows => windows_steps(&[(b.command.as_str(),b.args.as_slice())]),
+        Chain::Posix => Ok(posix_script(sh_cmd(&b.command,&b.args))),
+    }
+}
 fn run_spec(p: &Profile) -> Result<(String, Vec<String>), String> {
     if !p.can_run() { return Err("No run executable configured".into()); }
     match p.chain {
@@ -63,15 +88,11 @@ fn run_spec(p: &Profile) -> Result<(String, Vec<String>), String> {
             // on a client sidecar, no race between two terminal tasks.
             // Reject leading '-' names to avoid exec option interpretation.
             if b.command.starts_with('-') || p.command.starts_with('-') { return Err("Invalid executable for POSIX chaining".into()); }
-            Ok(("sh".into(), vec!["-c".into(), format!("{} && exec {}", sh_cmd(&b.command, &b.args), sh_cmd(&p.command, &p.args))]))
+            Ok(posix_script(format!("{} && exec {}", sh_cmd(&b.command, &b.args), sh_cmd(&p.command, &p.args))))
         }
         Chain::Windows => {
             let b = p.build.as_ref().ok_or("No build configured")?;
-            let script = format!("$ErrorActionPreference='Stop'; {}{}exit 0", ps_step(&b.command,&b.args), ps_step(&p.command,&p.args));
-            let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-            let encoded = b64(&bytes);
-            if encoded.len() > 24000 { return Err("Windows chain too long; use a project script".into()); }
-            Ok(("powershell.exe".into(), vec!["-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(), "-EncodedCommand".into(), encoded]))
+            windows_steps(&[(b.command.as_str(),b.args.as_slice()),(p.command.as_str(),p.args.as_slice())])
         }
     }
 }
@@ -104,7 +125,9 @@ pub fn scenario(p: &Profile) -> api::Result<Value> {
     }
     for (k,val) in &d.options { v.insert(k.clone(), val.clone()); }
     let bytes = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
-    let label = format!("LT-{}-{:016x} {}", p.id, revision(&bytes), p.label);
+    // Keep the readable name before the revision, which is still necessary
+    // for distinguishing cached/history entries and cleanup compatibility.
+    let label = format!("[Lathe Tools] {} · {}-{:016x}", crate::ui::short(&p.label,70), p.id, revision(&bytes));
     v.insert("label".into(),json!(label));
     Ok(Value::Object(v))
 }
@@ -145,7 +168,18 @@ mod tests {
     use super::*;
     use crate::profiles::{BuildSpec, DebugSpec};
     fn profile() -> Profile { let mut p = Profile::blank(); p.id=1; p.label="A".into(); p.command="app".into(); p.build=Some(BuildSpec{command:"build".into(),args:vec!["a b".into()]}); p.debug=Some(DebugSpec{adapter:"Delve".into(),program:"./out".into(),mode:"exec".into(),before_launch:true,..Default::default()}); p }
-    #[test] fn chain_is_one_task_and_has_exit_gate() { let mut p=profile(); p.chain=Chain::Posix; let (cmd,args)=run_spec(&p).unwrap(); assert_eq!(cmd,"sh"); assert_eq!(args[1],"'build' 'a b' && exec 'app'"); assert_eq!(sh_quote("a'b"),"'a'\"'\"'b'"); }
+    #[test] fn chain_is_one_task_and_has_exit_gate() { let mut p=profile(); p.chain=Chain::Posix; let (cmd,args)=run_spec(&p).unwrap(); assert_eq!(cmd,"sh"); assert_eq!(args[1],sh_quote("'build' 'a b' && exec 'app'")); assert_eq!(sh_quote("a'b"),"'a'\"'\"'b'"); }
+    #[test] fn build_uses_same_transport_as_run_without_launching() {
+        let mut p=profile();
+        p.chain=Chain::Windows;
+        let (cmd,args)=build_spec(&p).unwrap();
+        let script=format!("$ErrorActionPreference='Stop'; {}exit 0",ps_step("build", &["a b".into()]));
+        let bytes:Vec<u8>=script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(cmd,"powershell.exe");assert_eq!(args.last().unwrap(),&b64(&bytes));
+        assert!(!args.last().unwrap().contains(' '));
+        p.chain=Chain::Posix;
+        assert_eq!(build_spec(&p).unwrap(),posix_script("'build' 'a b'".into()));
+    }
     #[test] fn windows_encoding() { assert_eq!(win_arg(""),"\"\""); assert_eq!(win_arg("a\\"),"\"a\\\\\""); assert_eq!(b64(b"abc"),"YWJj"); assert_eq!(b64(b"a"),"YQ=="); assert!(ps_step("a'b",&[]).contains("YSdi")); }
-    #[test] fn native_scenario_is_stable_and_changes_with_revision() { let mut p=profile(); let a=scenario(&p).unwrap(); assert_eq!(a["build"]["command"],"build"); assert_eq!(a,scenario(&p).unwrap()); p.debug.as_mut().unwrap().args.push("other".into()); let b=scenario(&p).unwrap(); assert_ne!(a["label"],b["label"]); }
+    #[test] fn native_scenario_is_stable_and_changes_with_revision() { let mut p=profile(); let a=scenario(&p).unwrap(); assert_eq!(a["build"]["command"],"build"); assert!(a["label"].as_str().unwrap().starts_with("[Lathe Tools] A · 1-")); assert_eq!(a,scenario(&p).unwrap()); p.debug.as_mut().unwrap().args.push("other".into()); let b=scenario(&p).unwrap(); assert_ne!(a["label"],b["label"]); }
 }

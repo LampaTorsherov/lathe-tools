@@ -54,18 +54,28 @@ pub fn render() -> api::Result<()> {
     api::update_view(PANEL,&view.build())
 }
 
-fn tree_profile(v: &mut ViewBuilder, p: &Profile, active: bool, indent: u8) {
-    let mut row = api::list_row(&format!("select-{}",p.id),&p.label,None);
-    row.indent=indent; row.selected=active;
-    row.icon=Some(if p.debug.is_some() { "debug" } else if p.can_run() { "terminal" } else { "tool_hammer" }.into());
-    row.tooltip=Some(format!("{}{}",p.label,if active {" · Active"}else{""}));
-    v.push(NodeKind::ListItem(row));
-    let mut menu=Vec::new();
+fn profile_menu(p: &Profile) -> Vec<(&'static str,&'static str)> {
+    let mut menu=vec![("edit","Edit"),("select","Set active")];
     if p.can_run() { menu.push(("run","Run")); }
     if p.debug.is_some() { menu.push(("debug","Debug")); }
     if p.build.is_some() { menu.push(("build","Build")); }
-    menu.extend([("select","Set active"),("edit","Edit configuration"),("copy","Duplicate"),("export","Export"),("delete","Delete")]);
-    v.menu(&menu);
+    menu.extend([("copy","Duplicate"),("export","Export"),("delete","Delete")]);
+    menu
+}
+fn tree_profile(v: &mut ViewBuilder, p: &Profile, active: bool, indent: u8) {
+    // Native ListItemNode has no action slots. Put the three independent
+    // controls first, without a spacer, so long names cannot hide them.
+    v.nested(true, |r| {
+        button(r,&format!("edit-{}",p.id),"",Some("pencil"),"Edit",false);
+        button(r,&format!("delete-{}",p.id),"",Some("close"),"Delete",false);
+        button(r,&format!("more-{}",p.id),"",Some("ellipsis"),"More actions",false);
+        let mut row = api::list_row(&format!("select-{}",p.id),&short(&p.label,24),None);
+        row.indent=indent; row.selected=active;
+        row.icon=Some(if p.debug.is_some() { "debug" } else if p.can_run() { "terminal" } else { "tool_hammer" }.into());
+        row.tooltip=Some(format!("{}{}",p.label,if active {" · Active"}else{""}));
+        r.push(NodeKind::ListItem(row));
+        r.menu(&profile_menu(p));
+    });
 }
 fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {
     v.nested(true,|r| {
@@ -76,7 +86,7 @@ fn render_profiles(v: &mut ViewBuilder, store: &Store, ui: &Ui) {
     });
     v.nested(true,|r| {
         let p=store.active();
-        button(r,"pick",&short(p.map(|p|p.label.as_str()).unwrap_or("Select profile"),22),Some("chevron_down"),"Select or launch a configuration",false);
+        button(r,"pick",&short(p.map(|p|p.label.as_str()).unwrap_or("Select profile"),22),Some("chevron_up_down"),"Select or launch a configuration",false);
         r.spacer();
         if let Some(p)=p {
             if p.can_run() { button(r,&format!("active-run-{}",p.id),"",Some("play_filled"),"Run active profile",false); }
@@ -234,7 +244,7 @@ fn go_profile(g:&GoPreset)->api::Result<Profile>{
     };
     // Require explicit relative or absolute paths, avoiding PATH-based lookup.
     if !executable.starts_with("./") && !executable.starts_with(".\\") && !executable.starts_with('/') && !(g.target=="windows" && executable.as_bytes().get(1)==Some(&b':')) { return Err("Use an explicit output path, e.g. ./debug-a.exe or ./debug-a".into()); }
-    let mut p=Profile::blank();p.category.clear();p.label=short(package,80);p.command=executable.clone();p.chain=chain;
+    let mut p=Profile::blank();p.category.clear();p.label=short(&format!("Go: {}",package.trim_start_matches("./")),80);p.command=executable.clone();p.chain=chain;
     p.build=Some(BuildSpec{command:"go".into(),args:vec!["build".into(),"-gcflags=all=-N -l".into(),"-o".into(),output.into(),package.into()]});
     p.debug=Some(DebugSpec{adapter:"Delve".into(),mode:"exec".into(),program:output.into(),before_launch:true,..Default::default()});
     Ok(p)
@@ -315,6 +325,14 @@ fn profile_action(store:&mut Store,id:u64,action:&str)->api::Result<()> {
         "select"=>{store.select(id)?;storage::save(store)?;},
         "run"=>execution::run(&p)?,"debug"=>execution::debug(&p)?,"build"=>execution::build(&p)?,
         "edit"=>begin_edit(p)?,
+        "more"=>{
+            let items=profile_menu(&p).into_iter().map(|(id,label)|PickItem{id:id.into(),label:label.into(),detail:None}).collect::<Vec<_>>();
+            if let Some(choice)=api::quick_pick(&format!("Actions for {}",p.label),&items)? {
+                let mut latest=storage::load()?;
+                if latest.get(id)?!=&p{return Err("Configuration changed; reopen actions".into());}
+                return profile_action(&mut latest,id,&choice);
+            }
+        },
         "copy"=>{if store.profiles.len()>=MAX_PROFILES{return Err("Profile limit reached".into());}let mut p=p;p.id=0;p.label=format!("{} copy",short(&p.label,74));start_draft(p,None)?;},
         "delete"=>{let items=[PickItem{id:"cancel".into(),label:"Cancel".into(),detail:None},PickItem{id:"delete".into(),label:"Delete configuration".into(),detail:Some(p.label.clone())}];if api::quick_pick("Delete configuration?",&items)?.as_deref()==Some("delete"){let mut latest=storage::load()?;if latest.get(id)?!=&p{return Err("Configuration changed".into());}latest.remove(id)?;storage::save(&latest)?;}},
         "export"=>start_export(vec![exchange::Portable::from(&p)])?,

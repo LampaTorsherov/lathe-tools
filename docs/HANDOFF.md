@@ -93,3 +93,6 @@ Single HWND is not a single workspace. User's closed dock reports Visible/shown=
 
 ### 0.6.0 narrow-dock editor correction (after panel recovery)
 User reports Remove still invisible in all argument editors, Add visible. Fix layout, not handler semantics: standalone vertical text buttons below each input in runner Run/Build/Debug and Sidebar; same treatment for env and advanced DAP options. No horizontal spacer or icon dependence for these actions. Keep version, bridge/grants and stores. See STATUS/SMOKE_TEST; not yet tested in Lathe.
+
+### Latest 0.6.0 acceptance feedback
+Remain on `experiment/host-bridge` over editor-controls. User reports standalone Go Build flag split, Run and Debug work, requests shorter Edit, distinct selector, readable generated labels, action/selection differentiation, per-profile actions, trusted import override. Source correction reuses explicit target chain transports, new [Lathe Tools] debug label plus compatible cleanup, common import trust mode, and compact button row. Other checks deferred until morning; no complete smoke or release. See STATUS/SMOKE_TEST.

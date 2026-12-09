@@ -67,3 +67,9 @@ Initial uncompiled two-extension prototype.
 - Sidebar replaces per-field prompts with actual native text inputs and reviewed save snapshots, preserves original storage and existing task bar. `ui:status` required for notifications.
 - Explicit Clean Generated Debug Scenarios command lists and removes selected unchanged revision-labelled definitions (one or all), with backup, revalidation and retained user entries/comments outside removed objects. Two exact bridge operations added. No automatic cleanup or native debug-history mutation.
 - Add dependency-free multi-main Go fixture and Windows exchange example; see `docs/SMOKE_TEST.md`.
+
+### 0.6.0 — acceptance feedback (experimental)
+- Standalone Build for explicit Windows/POSIX chains uses the corresponding argv-safe transport; correct POSIX outer-shell quoting. Separate/custom legacy task behavior remains unchanged because the execution shell is not exposed.
+- Distinguish Quick Pick actions and profile selection; double-chevron selector; short Edit label; explicit per-profile Edit/Delete/More controls with existing right-click actions.
+- Go preset default name includes Go and package path. Native debug labels show [Lathe Tools] and human-readable profile name before revision; cleanup recognizes both label formats.
+- Both exchange UIs have a default-off, per-session trusted-source review bypass. Revoking trust clears unreviewed selections; explicit Import still required.

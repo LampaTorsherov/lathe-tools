@@ -112,7 +112,7 @@ fn read_limited(path: &std::path::Path, max: usize) -> Result<String> {
 fn staged_scenario(text:&str)->Result<Value>{
     let v:Value=serde_json::from_str(text).map_err(|e|e.to_string())?;
     let label=v.get("label").and_then(Value::as_str).ok_or("Missing label")?;
-    if !label.starts_with("LT-") || label.chars().count()>128 || label.chars().any(char::is_control) { return Err("Invalid managed scenario identity".into()); }
+    if !(label.starts_with("LT-") || label.starts_with("[Lathe Tools] ")) || label.chars().count()>128 || label.chars().any(char::is_control) { return Err("Invalid managed scenario identity".into()); }
     if v.get("adapter").and_then(Value::as_str).is_none_or(|a|a.trim().is_empty()) || !matches!(v.get("request").and_then(Value::as_str),Some("launch"|"attach")) { return Err("Invalid adapter or request".into()); }
     Ok(v)
 }
@@ -134,7 +134,12 @@ fn installed_roots() -> Result<(std::path::PathBuf,std::path::PathBuf)> {
 fn managed_label(v:&Value)->Option<&str> {
     if v.get("adapter").and_then(Value::as_str).is_none_or(|a|a.trim().is_empty())||!matches!(v.get("request").and_then(Value::as_str),Some("launch"|"attach")){return None;}
     let label=v.get("label")?.as_str()?;
-    let (identity,name)=label.strip_prefix("LT-")?.split_once(' ')?;
+    let (identity,name)=if let Some(rest)=label.strip_prefix("LT-") {
+        rest.split_once(' ')?
+    } else {
+        let (name,identity)=label.strip_prefix("[Lathe Tools] ")?.rsplit_once(" · ")?;
+        (identity,name)
+    };
     let (id,hash)=identity.split_once('-')?;
     let n=id.parse::<u64>().ok()?;
     if n==0||n.to_string()!=id||hash.len()!=16||name.is_empty()||label.chars().any(char::is_control) {return None;}
@@ -263,6 +268,17 @@ mod tests {
         let text=format!("[// keep\n {}, /* keep also */ {}, {{\"label\":\"User\"}},]",a,edited);
         assert_eq!(candidates(&text).unwrap(),vec![label.clone()]);
         let out=remove_selected(&text,&[label]).unwrap().unwrap();assert!(out.contains("// keep")&&out.contains("/* keep also */")&&out.contains("User"));assert!(candidates(&out).unwrap().is_empty());
+    }
+    #[test] fn cleanup_recognizes_new_and_legacy_revision_labels(){
+        let old=generated();let old_label=old["label"].as_str().unwrap().to_string();
+        let identity=old_label.strip_prefix("LT-").unwrap().split_once(' ').unwrap().0;
+        let new_label=format!("[Lathe Tools] App · {identity}");
+        let mut new=old.clone();new["label"]=json!(new_label);
+        assert!(staged_scenario(&new.to_string()).is_ok());
+        let mut edited=new.clone();edited["program"]=json!("other");
+        assert!(managed_label(&edited).is_none());
+        let text=format!("[{},{}]",old,new);
+        assert_eq!(candidates(&text).unwrap(),vec![old_label,new_label]);
     }
     #[test] fn cleanup_empty_array_and_ambiguous(){
         let a=generated();let label=a["label"].as_str().unwrap().to_string();

@@ -16,11 +16,11 @@ fn update_status(store: &Store) -> api::Result<()> {
     let pending = ui::pending();
     let label = if let Some(p) = pending { format!("Run: Pending {}",p.label()) }
         else { store.active().map(|p|format!("Run: {}",ui::short(&p.label,30))).unwrap_or_else(||"Run: Select profile".into()) };
-    api::set_status_item(Some(&StatusItem { label, icon:Some("chevron_down".into()),
+    api::set_status_item(Some(&StatusItem { label, icon:Some("chevron_up_down".into()),
         tooltip:Some(if pending.is_some(){"Resume or cancel the pending operation"}else{"Run, Debug, Build or select a configuration"}.into()),tone:Tone::Neutral }))
 }
 fn refresh_status()->api::Result<()> {
-    match storage::load(){Ok(s)=>update_status(&s),Err(_)=>api::set_status_item(Some(&StatusItem{label:"Run: Storage error".into(),icon:Some("chevron_down".into()),tooltip:Some("Open Run Configurations to inspect the error".into()),tone:Tone::Error}))}
+    match storage::load(){Ok(s)=>update_status(&s),Err(_)=>api::set_status_item(Some(&StatusItem{label:"Run: Storage error".into(),icon:Some("chevron_up_down".into()),tooltip:Some("Open Run Configurations to inspect the error".into()),tone:Tone::Error}))}
 }
 fn refresh()->api::Result<()> { let s=refresh_status();let v=ui::render();s.and(v) }
 fn show_panel()->api::Result<()> { refresh()?;host::reveal_panel() }
@@ -36,11 +36,11 @@ fn pick_profile()->api::Result<()> {
     if let Some(p)=ui::pending(){return pick_pending(p);}
     let snapshot=storage::load()?;let mut items=Vec::new();
     if let Some(p)=snapshot.active(){
-        if p.can_run(){items.push(PickItem{id:"run".into(),label:format!("Run {}",p.label),detail:Some(if p.chain==profiles::Chain::Separate{"Native task"}else{"Build then run in one native task"}.into())});}
-        if p.debug.is_some(){items.push(PickItem{id:"debug".into(),label:format!("Debug {}",p.label),detail:Some("Native debugger · confirm scenario in picker".into())});}
-        if p.build.is_some(){items.push(PickItem{id:"build".into(),label:format!("Build {}",p.label),detail:Some("Native build task".into())});}
+        if p.can_run(){items.push(PickItem{id:"run".into(),label:format!("[Run] {}",p.label),detail:Some(if p.chain==profiles::Chain::Separate{"Native task"}else{"Build then run in one native task"}.into())});}
+        if p.debug.is_some(){items.push(PickItem{id:"debug".into(),label:format!("[Debug] {}",p.label),detail:Some("Native debugger · confirm scenario in picker".into())});}
+        if p.build.is_some(){items.push(PickItem{id:"build".into(),label:format!("[Build] {}",p.label),detail:Some("Native build task".into())});}
     }
-    items.extend(snapshot.profiles.iter().map(|p|PickItem{id:format!("select-{}",p.id),label:if p.category.is_empty(){p.label.clone()}else{format!("[{}] {}",p.category,p.label)},detail:Some(format!("{}{}",if p.debug.is_some(){"Debug"}else if p.can_run(){"Run"}else{"Build"},if snapshot.active==Some(p.id){" · Active"}else{""}))}));
+    items.extend(snapshot.profiles.iter().map(|p|PickItem{id:format!("select-{}",p.id),label:if p.category.is_empty(){format!("Select: {}",p.label)}else{format!("Select: [{}] {}",p.category,p.label)},detail:Some(if snapshot.active==Some(p.id){"Active configuration".into()}else{"Select only · does not run".into()})}));
     if snapshot.profiles.len()<profiles::MAX_PROFILES{items.push(PickItem{id:"new".into(),label:"New configuration".into(),detail:None});}
     items.push(PickItem{id:"manage".into(),label:"Manage configurations (toggle panel)".into(),detail:Some("Open if hidden; close if already visible".into())});
     if let Some(choice)=api::quick_pick("Run Configurations",&items)?{

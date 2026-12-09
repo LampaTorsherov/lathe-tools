@@ -40,6 +40,7 @@ pub struct Session<T> {
     selected: Vec<bool>,
     focus: Option<usize>,
     reviewed: Vec<bool>,
+    trust_source: bool,
     include_env: bool,
 }
 
@@ -138,7 +139,7 @@ impl<T: Entry> Session<T> {
         let token = NEXT_SESSION.with(|n| { let next = n.get() + 1; n.set(next); next });
         let selected = vec![false; entries.len()];
         let reviewed = vec![false; entries.len()];
-        Self { token, importing, entries, selected, focus: None, reviewed, include_env: false }
+        Self { token, importing, entries, selected, focus: None, reviewed, trust_source: false, include_env: false }
     }
     fn id(&self, action: &str) -> String { format!("exchange-{}-{action}", self.token) }
     fn entry(&self, index: usize) -> T {
@@ -155,6 +156,8 @@ impl<T: Entry> Session<T> {
         view.text(if self.importing { "Review import" } else { "Export configurations" }, TextStyle::Heading);
         if self.importing {
             view.toned_text("Review each entry before selecting it. Check commands, arguments, environment and referenced scripts. Nothing runs on import.", TextStyle::Body, Tone::Warning);
+            view.checkbox(&self.id("trust-source"), "Trust this file (allow selection without review)", self.trust_source);
+            if self.trust_source { view.toned_text("Per-entry review is bypassed for this import only. Select the entries you trust.",TextStyle::Muted,Tone::Warning); }
         } else {
             view.text("Select entries to export. Review commands and paths for secrets.", TextStyle::Muted)
                 .checkbox(&self.id("env"), T::export_sensitive_label(), self.include_env);
@@ -179,7 +182,7 @@ impl<T: Entry> Session<T> {
                     let label = visible(item.label());
                     v.nested(true, |r| {
                         let name: String = if label.chars().count()>24 {format!("{}…",label.chars().take(23).collect::<String>())} else {label.clone()};
-                        if !self.importing || self.reviewed[i] {
+                        if !self.importing || self.reviewed[i] || self.trust_source {
                             r.checkbox(&self.id(&format!("choose-{i}")), &name, self.selected[i]);
                         } else {
                             r.push(api::NodeKind::Checkbox(api::CheckboxNode { id:self.id(&format!("choose-{i}")), label:name, checked:false, disabled:true }));
@@ -204,6 +207,10 @@ impl<T: Entry> Session<T> {
             ("commit", ViewEvent::Clicked) if self.focus.is_none() && self.selected.iter().any(|x| *x) => return Ok(Action::Commit),
             ("back", ViewEvent::Clicked) => self.focus = None,
             ("env", ViewEvent::Toggled(value)) if !self.importing => self.include_env = *value,
+            ("trust-source", ViewEvent::Toggled(value)) if self.importing => {
+                self.trust_source = *value;
+                if !*value { for (selected,reviewed) in self.selected.iter_mut().zip(&self.reviewed) { if !*reviewed { *selected=false; } } }
+            },
             (action, ViewEvent::Clicked) if action.starts_with("review-") => {
                 let i = action[7..].parse::<usize>().map_err(|_| "Invalid entry")?;
                 if i >= self.entries.len() { return Err("Unknown entry".into()); }
@@ -213,9 +220,10 @@ impl<T: Entry> Session<T> {
             (action, ViewEvent::Toggled(value)) if action.starts_with("choose-") => {
                 let i = action[7..].parse::<usize>().map_err(|_| "Invalid entry")?;
                 if i>=self.entries.len(){return Err("Unknown entry".into());}
-                if self.importing && !self.reviewed[i] {
-                    if self.focus!=Some(i) || serde_json::to_vec(&self.entry(i)).map_err(|e|e.to_string())?.len()>MAX_ENTRY {return Err("Review this entry first".into());}
-                    if *value { self.reviewed[i]=true; }
+                if self.importing && *value {
+                    if serde_json::to_vec(&self.entry(i)).map_err(|e|e.to_string())?.len()>MAX_ENTRY {return Err("Entry exceeds size limit".into());}
+                    if self.focus==Some(i) { self.reviewed[i]=true; }
+                    else if !self.reviewed[i] && !self.trust_source {return Err("Review this entry first".into());}
                 }
                 *self.selected.get_mut(i).ok_or("Unknown entry")? = *value;
             },
@@ -273,6 +281,24 @@ mod tests {
         assert_eq!(s.chosen()[0].env["X"], "secret");
         let mut next = Session::new(vec![sample()], true);
         assert!(next.event(&commit, &ViewEvent::Clicked).is_err());
+    }
+    #[test]
+    fn trust_is_explicit_session_local_and_revocable() {
+        let mut s=Session::new(vec![sample(),sample()],true);
+        let trust=s.id("trust-source");let a=s.id("choose-0");let b=s.id("choose-1");
+        assert!(s.event(&a,&ViewEvent::Toggled(true)).is_err());
+        s.event(&trust,&ViewEvent::Toggled(true)).unwrap();
+        s.event(&a,&ViewEvent::Toggled(true)).unwrap();
+        assert!(!s.reviewed[0]);
+        s.event(&s.id("review-1"),&ViewEvent::Clicked).unwrap();
+        s.event(&b,&ViewEvent::Toggled(true)).unwrap();
+        s.event(&s.id("back"),&ViewEvent::Clicked).unwrap();
+        s.event(&trust,&ViewEvent::Toggled(false)).unwrap();
+        assert_eq!(s.selected,vec![false,true]);
+        assert_eq!(s.chosen().len(),1);
+        let mut fresh=Session::new(vec![sample()],true);
+        assert!(fresh.event(&fresh.id("choose-0"),&ViewEvent::Toggled(true)).is_err());
+        assert!(!fresh.trust_source);
     }
     #[test]
     fn export_omits_environment_unless_opted_in() {
