@@ -79,3 +79,6 @@ Initial uncompiled two-extension prototype.
 ### 0.6.0 — debug inventory handoff and row actions (unreleased)
 - After a changed publication, ask explicitly to open the native picker; unchanged publication opens immediately after existing confirmation. Exact revision and Esc/F10 fallback are shown; no arbitrary sleep or auto-selection.
 - Move Edit/Delete/More after the compact profile label, preserve context menu.
+
+### 0.6.0 — conditional debug reload grace (unreleased)
+- Replace the extra handoff picker with a 200 ms native post-replacement grace period, grounded in the v1.28.0 configuration watcher interval. No-op publication adds no wait. Validate changed/grace reply and recheck profile, then open the native picker once; exact revision selection remains manual. No new grants or storage changes.

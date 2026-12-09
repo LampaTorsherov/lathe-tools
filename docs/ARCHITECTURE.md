@@ -27,4 +27,4 @@ Host aggregate view attachment counts are not active-workspace visibility, even 
 Editor layout refinement: argv, environment and advanced DAP option actions render as standalone vertical controls; draft generation and existing indexed event dispatch remain unchanged.
 
 ### Publication vs inventory readiness
-The bridge commits or reuses a managed definition and reports `changed`. The WASM executor performs a separate explicit handoff before opening the picker when the file changed. An unchanged file avoids this extra prompt. This is not a host reload acknowledgement; native selection remains manual and exact revision must be checked.
+The bridge commits or reuses a managed definition and reports `changed` and `reload_grace_ms`. After a successful replacement it waits 200 ms in the one-shot native child; no-op publication returns with zero grace. WASM validates the reply and rechecks the profile, then opens the native picker via the existing foreground-guarded operation. The serialized extension callback awaits the child, not a WASM sleep; this is not a host reload acknowledgement. Native selection remains manual and exact revision must be checked.

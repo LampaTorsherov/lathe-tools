@@ -136,12 +136,19 @@ pub fn publish(scenario: &Value) -> api::Result<bool> {
     let (elapsed, reply) = result?;
     if reply["data"]["label"] != scenario["label"] { return Err("Native publisher returned a different scenario identity".into()); }
     let changed = publication_changed(&reply)?;
-    LAST.with(|s| *s.borrow_mut() = format!("publish process={elapsed}ms; changed={changed}; removed={}", reply["data"]["removed"]));
+    LAST.with(|s| *s.borrow_mut() = format!("publish process={elapsed}ms; changed={changed}; removed={}; reload_grace_ms={}", reply["data"]["removed"], reply["data"]["reload_grace_ms"]));
     Ok(changed)
 }
-// Missing or malformed acknowledgement is never treated as an unchanged file.
+// This acknowledges the disk publication and the grace period only, not a
+// native inventory reload. Reject an old/mixed 0.6.0 bundle rather than
+// silently opening too early with a predecessor bridge.
 fn publication_changed(reply: &Value) -> api::Result<bool> {
-    reply["data"]["changed"].as_bool().ok_or_else(|| "Native publisher did not report whether debug.json changed".into())
+    let changed = reply["data"]["changed"].as_bool().ok_or("Native publisher did not report whether debug.json changed")?;
+    let expected_grace_ms = if changed { 200 } else { 0 };
+    if reply["data"]["reload_grace_ms"].as_u64() != Some(expected_grace_ms) {
+        return Err("Publication returned without the expected reload grace period; reinstall the matching Run Configurations bundle. If already published, open the exact scenario manually with Ctrl+Alt+Shift+F10.".into());
+    }
+    Ok(changed)
 }
 #[cfg(test)]
 mod publication_tests {
@@ -149,10 +156,15 @@ mod publication_tests {
     use serde_json::json;
     #[test]
     fn publisher_acknowledgement_is_explicit() {
-        assert_eq!(publication_changed(&json!({"data":{"changed":true}})).unwrap(), true);
-        assert_eq!(publication_changed(&json!({"data":{"changed":false}})).unwrap(), false);
-        assert!(publication_changed(&json!({"data":{}})).is_err());
-        assert!(publication_changed(&json!({"data":{"changed":"false"}})).is_err());
+        assert_eq!(publication_changed(&json!({"data":{"changed":true,"reload_grace_ms":200}})).unwrap(), true);
+        assert_eq!(publication_changed(&json!({"data":{"changed":false,"reload_grace_ms":0}})).unwrap(), false);
+        for invalid in [json!({}), json!({"changed":"false","reload_grace_ms":0}),
+            json!({"changed":true}), json!({"changed":false}),
+            json!({"changed":true,"reload_grace_ms":0}),
+            json!({"changed":false,"reload_grace_ms":200}),
+            json!({"changed":true,"reload_grace_ms":"200"})] {
+            assert!(publication_changed(&json!({"data":invalid})).is_err());
+        }
     }
 }
 pub fn startup() -> api::Result<()> { execute("ping", true) }

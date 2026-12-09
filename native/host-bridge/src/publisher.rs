@@ -4,6 +4,19 @@ use serde_json::{Value, json};
 
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+// Lathe v1.28.0 settings_file.rs watches configuration files with a
+// 100 ms interval. Give the background watcher and inventory consumer
+// a bounded grace period, not a guarantee of native reload completion.
+const RELOAD_GRACE_MS: u64 = 200;
+
+fn wait_for_reload(changed: bool) -> u64 {
+    if changed {
+        std::thread::sleep(std::time::Duration::from_millis(RELOAD_GRACE_MS));
+        RELOAD_GRACE_MS
+    } else {
+        0
+    }
+}
 
 // Mask comments and trailing commas with spaces without changing offsets. Strings
 // and escapes are tracked; serde_json checks the remaining JSON syntax.
@@ -249,10 +262,14 @@ pub fn publish() -> Result<Value> {
     let original=read()?;
     let (updated, removed) = rotate(&original, &scenario)?;
     let Some(updated) = updated else {
-        return Ok(json!({"path":path,"label":label,"changed":false,"removed":0}));
+        return Ok(json!({"path":path,"label":label,"changed":false,"removed":0,"reload_grace_ms":wait_for_reload(false)}));
     };
     let backup=replace_with_backup(&path,&original,&updated)?;
-    Ok(json!({"path":path,"backup":backup,"label":label,"changed":true,"removed":removed}))
+    // Sleep in the short-lived native process only after a successful commit.
+    // No input injection here: the subsequent picker operation guards the
+    // foreground window again. Unchanged and failed publications never wait.
+    let reload_grace_ms = wait_for_reload(true);
+    Ok(json!({"path":path,"backup":backup,"label":label,"changed":true,"removed":removed,"reload_grace_ms":reload_grace_ms}))
 }
 fn replace_with_backup(path:&std::path::Path,original:&str,updated:&str)->Result<std::path::PathBuf>{
     use std::{fs::{self,OpenOptions},io::Write,time::{SystemTime,UNIX_EPOCH}};
@@ -284,6 +301,13 @@ fn replace_with_backup(path:&std::path::Path,original:&str,updated:&str)->Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reload_grace_only_for_changed_publication() {
+        assert_eq!(wait_for_reload(false), 0);
+        let start = std::time::Instant::now();
+        assert_eq!(wait_for_reload(true), RELOAD_GRACE_MS);
+        assert!(start.elapsed() >= std::time::Duration::from_millis(RELOAD_GRACE_MS));
+    }
     fn generated()->Value {
         let mut v=json!({"adapter":"Delve","program":"./app","request":"launch"});
         let bytes=serde_json::to_vec(&v).unwrap();let hash=bytes.iter().fold(0xcbf29ce484222325u64,|h,b|(h^u64::from(*b)).wrapping_mul(0x100000001b3));
