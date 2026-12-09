@@ -1,0 +1,24 @@
+[
+  {
+    "label": "LatheProbe-A-71C3",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "C:/Windows/System32/cmd.exe",
+    "args": ["/C", "echo LATHE_PROBE_A"],
+    "build": {
+      "command": "cmd.exe",
+      "args": ["/C", "echo LATHE_BUILD_A"]
+    }
+  },
+  {
+    "label": "LatheProbe-B-84D2",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "C:/Windows/System32/cmd.exe",
+    "args": ["/C", "echo LATHE_PROBE_B"],
+    "build": {
+      "command": "cmd.exe",
+      "args": ["/C", "echo LATHE_BUILD_B"]
+    }
+  }
+]

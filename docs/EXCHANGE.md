@@ -1,8 +1,6 @@
-# Explicit JSON exchange (0.5.x)
+# Portable profile exchange — schema 1
 
-Configuration belongs to the client, not the current project. Opening or editing project files never imports or runs tasks. There is no project filesystem access, helper, automatic synchronization, or editor fork. Both launchers use independent formats with the same schema number, and reject each other's files.
-
-## Run Configurations
+Configuration belongs to the client, not the current project. Opening/editing project files never imports or runs tasks. No automatic project access, synchronization or editor fork. Only schema 1 is supported by the runner and native import/export dialogs. Standalone Sidebar bundles and schema 2 are rejected. See the root README for the one-time pre-release reset.
 
 ```json
 {
@@ -21,43 +19,26 @@ Configuration belongs to the client, not the current project. Opening or editing
 }
 ```
 
-## Sidebar
+`label` and `category` are required (empty category means root). `command` defaults to empty (Run disabled), `args` to `[]`, `cwd` to `null` (current workspace root), `env` to `{}`, `reveal` to `no_focus`; valid reveal modes `always`, `no_focus`, `never`. Optional `build`: `{ "command": "...", "args": [] }`; optional `debug`: `{ "adapter": "...", "request": "launch", "program": "...", "args": [], "mode": "...", "options": {}, "before_launch": false }` (request `launch` or `attach`). Optional `chain`: `separate` (default), `posix`, `windows`. At least one Run/Build/Debug capability is required; a chain requires Run and Build; before_launch requires Build and launch. DAP options cannot override core keys. Argv values are strings, not parsed shell commands. Unknown struct fields, duplicate struct fields and duplicate env keys are rejected. Limit 1–100 entries, 512 KiB per file, 8 KiB compact serialized entry. Explicit cwd is subject to host validation. All checked-in fixtures in `examples/exchange/` use this format, including `run-configurations-windows.json`, `run-configurations-posix.json` and `run-configurations-go-windows.json`.
 
-```json
-{
-  "schema": 1,
-  "tasks": [
-    {
-      "label": "Windows Test",
-      "icon": "terminal",
-      "command": "cmd.exe",
-      "args": ["/C", "echo Hello from Lathe!"],
-      "cwd": null,
-      "env": {},
-      "reveal": "always"
-    }
-  ]
-}
-```
-
-`label`, `command`, and `category` (runner) or `icon` (Sidebar) are required. `args` defaults to `[]`, `cwd` to `null` (current workspace's first visible root), `env` to `{}`, `reveal` to `no_focus`; valid reveal modes are `always`, `no_focus`, `never`. Icons must be from Sidebar's existing icon picker. Args are exact strings, not parsed shell commands. Unknown fields and duplicate struct or env fields are rejected. Limit: 1–100 entries, 512 KiB input/output file, 8 KiB compact serialized entry. Explicit cwd still subject to host path validation; use null for portable SSH tasks.
+The private store is separate: `run-configurations.json` contains schema 1, next_id, active, profiles with local IDs, pins and pin_labels. Portable JSON contains none of those local IDs, pin or UI state. Native Debug JSON export is a separate format for manual merge into global debug.json, not portable exchange.
 
 ## Import
 
-Harmless Windows smoke-test fixtures are included in `examples/exchange/`.
-
-1. Open a JSON file in a single-file editor, inspect it, and invoke **Run Configurations: Import from Active File** or **Sidebar: Import from Active File**. Grant `buffer:read` if prompted. The command captures the active editor text (including unsaved edits); it is not a disk read. No file path is trusted as authority.
-2. Open the matching dock if hidden. Review each entry, including command, argv, cwd, env and reveal; all values are displayed as escaped text, non-ASCII code points shown as `\u{...}`. Select **Include this entry**, then Back to list. No entry is selected by default. Import acts on the reviewed snapshot, not future changes to the editor file.
-3. Click Import. New entries append in source order with fresh IDs; identical normalized entries (ignoring local ID) are skipped. Same name with different fields remains a separate entry. No overwrite, no change to runner active ID or Sidebar button style. Merge is staged in a cloned store and saved once only if all selected entries fit; Cancel does not mutate anything. Import never schedules a task.
+- From panel toolbar or More on Windows, choose one saved UTF-8 JSON file in the native chooser. Other clients use explicit compact JSON paste. View events have no editor delegate. For unsaved text or remote editor files, use `Run Configurations: Import from Active File` from the editor palette (`buffer:read`). The active text snapshot, not a path, is captured. Windows chooser requires the exact import-dialog grant; it takes no path from WASM.
+- Review the full captured profile (including escaped command/argv/cwd/env/build/debug fields), explicitly include it and return to the list. Nothing selected by default. `Trust this file` unlocks selection without per-entry review for this snapshot only; turning it off deselects unreviewed entries. Nothing is imported automatically.
+- Click Import. Merge is additive, staged in a cloned store and saved once only if all selected entries validate and fit. Fresh IDs, no change to active selection/pins, no overwrite or launch. Cancel does not mutate anything. Import acts on the captured snapshot, not future edits to the source file.
 
 ## Export
 
-Use Export in the manager panel or the Export Profiles / Export Tasks palette command. Select individual entries. Environment maps are empty by default, with explicit opt-in to include their plaintext values. Review arguments, executable, paths and labels for secrets too; no automatic secret detection. Export writes a new numbered `run-configurations-export-N.json` or `sidebar-export-N.json` in the corresponding extension work directory (normally `%LOCALAPPDATA%\Lathe\extensions\work\lathe-run-configurations\` or `lathe-sidebar\` on Windows). The panel reports the full client path from PWD and offers Open exported JSON (local window). The Open Last Export (Local Window) palette command works for the most recent export of this IDE session, even when the panel is hidden. In a local Lathe window, open the JSON and use the editor’s Save As or manually copy to the desired repository. Do not invoke the open action in an SSH window: the host routes open_location to the active workspace. Export itself remains valid even when opening fails. Existing exports are not overwritten. There is no native Save As API, no absolute project write, no automatic sync. If the editor is connected over SSH, the export is still on the client.
+Use Export in the panel, More, profile menu or Export Profiles palette command. Select individual entries. Env and advanced DAP options are empty by default; opt in to include plaintext values. Review other fields for secrets too. On Windows choose a client destination in native Save As (exact export-dialog grant); no existing file is overwritten. Cancel/failure preserves selection and last-export state. Other clients write a new numbered `run-configurations-export-N.json` in private work storage. The Windows operation takes a fixed bounded staging snapshot, not a caller destination; normal return removes it. If interrupted, close Lathe and delete `export-dialog-request.json` from runner work storage before retrying (may contain plaintext data).
 
-## Recovery (0.5.1)
+Open Last Export (Local Window) opens the latest successful path explicitly in a local IDE window, not in an SSH window. Export itself remains valid if opening fails. No automatic opening, sync or project writes; export from an SSH workspace remains client-side.
 
-Hiding the dock preserves the draft or review. Runner status shows the pending operation and its Quick Pick offers Resume (redraws and tells how to use the native Toggle Run Configurations command) or explicit Cancel. Either launcher can discard unsaved state with its Cancel Pending Operation palette command. Refresh does not discard state. The public API cannot reopen a hidden panel by itself; use the native Toggle command. No tasks are executed by recovery or cancellation.
+## Duplicate matching
 
-## Trust boundary
+All non-sensitive fields must match. An empty incoming env or DAP options map matches any existing value of that same map; nonempty maps must match exactly. Existing sensitive data, IDs, selection and pins are preserved. Different nonempty values, commands, names or categories remain distinct. The schema does not distinguish deliberately empty maps from redaction: use Duplicate and edit for an intentional empty variant. Previous duplicates are not automatically deleted.
 
-Review is not a sandbox or security classifier. Imported commands may invoke scripts whose content changes later; review those scripts and paths, environment, arguments, executable resolution and target workspace before running. Import never auto-arms a profile or executes any command. The Sidebar exposes imported entries as ordinary explicit task buttons after confirmation. Opening a repo with a malicious JSON file alone does not affect the launcher. Keep private stores and sensitive exports out of Git. The host chooses the active workspace at native task scheduling time; do not assume project isolation. See STATUS.md for pending runtime verification.
+## Recovery and trust
+
+Hiding the dock preserves the draft or review. Manage/Resume are explicit Toggle, not an idempotent Show; palette Cancel Pending Operation drops only unsaved state, Refresh preserves it. Manual F9 fallback remains. Review is not a security sandbox: scripts, executable resolution, paths, environment and target workspace must be trusted before running. Import never auto-arms or executes anything. Keep private stores and sensitive exports out of Git. Host chooses active workspace at task scheduling time. See STATUS.md for observed acceptance and open limitations.

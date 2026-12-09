@@ -9,12 +9,67 @@ permissions:
   contents: read
 
 jobs:
+  native-bridge:
+    name: Native bridge (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-x86_64, runner: windows-latest, target: x86_64-pc-windows-msvc, binary: lathe-host-bridge.exe }
+          - { platform: windows-aarch64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, binary: lathe-host-bridge.exe }
+          - { platform: linux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, binary: lathe-host-bridge }
+          - { platform: linux-aarch64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, binary: lathe-host-bridge }
+          - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin, binary: lathe-host-bridge }
+          - { platform: macos-aarch64, runner: macos-15, target: aarch64-apple-darwin, binary: lathe-host-bridge }
+    defaults:
+      run:
+        working-directory: native/host-bridge
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust target
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - name: Install musl linker
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Static Windows CRT
+        if: runner.os == 'Windows'
+        run: echo 'RUSTFLAGS=-C target-feature=+crt-static' >> "$GITHUB_ENV"
+      - name: Resolve and test
+        run: cargo +stable test --target ${{ matrix.target }}
+      - name: Build native bridge
+        run: cargo +stable build --locked --release --target ${{ matrix.target }}
+      - name: Verify protocol
+        run: |
+          python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          exe = Path('target/${{ matrix.target }}/release/${{ matrix.binary }}').resolve()
+          result = json.loads(subprocess.check_output([str(exe), 'ping']))
+          assert result['protocol'] == 1 and result['ok'] and result['version'] == '0.6.0', result
+          result = json.loads(subprocess.check_output([str(exe), 'capabilities']))
+          assert result['data']['addressed_debug'] is False, result
+          print(result)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-bridge-${{ matrix.platform }}
+          path: native/host-bridge/target/${{ matrix.target }}/release/${{ matrix.binary }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock-native-${{ matrix.platform }}
+          path: native/host-bridge/Cargo.lock
+          if-no-files-found: error
+
   check:
+    needs: native-bridge
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        extension: [todo, sidebar, run-configurations]
+        extension: [todo, run-configurations]
     defaults:
       run:
         working-directory: extensions/${{ matrix.extension }}
@@ -44,6 +99,12 @@ jobs:
           cargo +stable test "${args[@]}"
       - name: Build WASM
         run: cargo +stable build --locked --release --target wasm32-wasip2
+      - name: Download all platform bridges
+        if: matrix.extension == 'run-configurations'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-bridge-*
+          path: ${{ runner.temp }}/native-bridges
       - name: Package installed directory
         shell: bash
         env:
@@ -70,6 +131,17 @@ jobs:
           destination.mkdir(parents=True, exist_ok=True)
           shutil.copyfile(manifest, destination / 'extension.toml')
           shutil.copyfile(binary, destination / 'extension.wasm')
+          if extension_id == 'lathe-run-configurations':
+              platforms = ['windows-x86_64', 'windows-aarch64', 'linux-x86_64', 'linux-aarch64', 'macos-x86_64', 'macos-aarch64']
+              for platform in platforms:
+                  name = 'lathe-host-bridge.exe' if platform.startswith('windows') else 'lathe-host-bridge'
+                  source = Path(os.environ['RUNNER_TEMP']) / 'native-bridges' / ('native-bridge-' + platform) / name
+                  target = destination / 'native' / platform / name
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copyfile(source, target)
+                  assert target.stat().st_size > 0
+              for script in ('install.ps1', 'install.sh'):
+                  shutil.copyfile(Path('../../scripts') / script, destination / script)
           print(f'Packaged {extension_id} {extension["version"]}')
           PY
       - name: Upload install-ready extension
@@ -102,15 +174,25 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           root = Path('installed')
-          ids = {'lathe-todo', 'lathe-sidebar', 'lathe-run-configurations'}
+          ids = {'lathe-todo', 'lathe-run-configurations'}
           assert {p.name for p in root.iterdir()} == ids
           for extension_id in sorted(ids):
               directory = root / extension_id
-              assert {p.name for p in directory.iterdir()} == {'extension.toml', 'extension.wasm'}
+              expected = {'extension.toml', 'extension.wasm'}
+              if extension_id == 'lathe-run-configurations':
+                  expected |= {'native', 'install.ps1', 'install.sh'}
+                  native = directory / 'native'
+                  platforms = {'windows-x86_64', 'windows-aarch64', 'linux-x86_64', 'linux-aarch64', 'macos-x86_64', 'macos-aarch64'}
+                  assert {p.name for p in native.iterdir()} == platforms
+                  for platform in platforms:
+                      name = 'lathe-host-bridge.exe' if platform.startswith('windows') else 'lathe-host-bridge'
+                      assert {p.name for p in (native / platform).iterdir()} == {name}
+                      assert (native / platform / name).stat().st_size > 0
+              assert {p.name for p in directory.iterdir()} == expected
               assert (directory / 'extension.toml').stat().st_size > 0
               with (directory / 'extension.wasm').open('rb') as f:
                   assert f.read(4) == b'\x00asm'
-          print('All three install directories verified')
+          print('Both install directories verified')
           PY
       - name: Upload complete installed bundle
         uses: actions/upload-artifact@v4

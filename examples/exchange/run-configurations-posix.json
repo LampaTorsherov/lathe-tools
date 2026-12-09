@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "label": "POSIX Build & Run chain",
+      "category": "Test",
+      "command": "printf",
+      "args": [
+        "%s\\n",
+        "LATHE_CHAIN_RUN"
+      ],
+      "build": {
+        "command": "printf",
+        "args": [
+          "%s\\n",
+          "LATHE_CHAIN_BUILD"
+        ]
+      },
+      "chain": "posix",
+      "reveal": "always"
+    }
+  ]
+}

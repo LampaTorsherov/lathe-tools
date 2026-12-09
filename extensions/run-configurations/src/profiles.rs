@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const SCHEMA: u32 = 1;
 pub const MAX_PROFILES: usize = 100;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,12 +38,58 @@ impl Reveal {
     }
 }
 
+/// Build and debug are independent of the run command. Common cwd/env
+/// are shared by all phases. Empty command means no Run capability.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildSpec {
+    pub command: String,
+    #[serde(default)] pub args: Vec<String>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Chain {
+    #[default] Separate,
+    Posix,
+    Windows,
+}
+impl Chain {
+    pub const OPTIONS: &[(&str, &str)] = &[("separate", "Do not build (separate actions)"), ("posix", "Build first (POSIX)"), ("windows", "Build first (Windows)")];
+    pub fn key(self) -> &'static str { match self { Self::Separate => "separate", Self::Posix => "posix", Self::Windows => "windows" } }
+    pub fn parse(s: &str) -> Result<Self,String> { match s { "separate" => Ok(Self::Separate), "posix" => Ok(Self::Posix), "windows" => Ok(Self::Windows), _ => Err("Unknown build/run strategy".into()) } }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DebugSpec {
+    pub adapter: String,
+    pub request: String,
+    #[serde(default)] pub program: String,
+    #[serde(default)] pub args: Vec<String>,
+    #[serde(default)] pub mode: String,
+    #[serde(default)] pub options: BTreeMap<String, serde_json::Value>,
+    #[serde(default)] pub before_launch: bool,
+}
+impl Default for DebugSpec {
+    fn default() -> Self { Self { adapter: String::new(), request: "launch".into(), program: String::new(), args: vec![], mode: String::new(), options: BTreeMap::new(), before_launch: false } }
+}
+impl DebugSpec {
+    pub fn reserved(key: &str) -> bool { matches!(key, "label" | "adapter" | "request" | "program" | "args" | "cwd" | "env" | "mode" | "build") }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.adapter.trim().is_empty() || self.adapter.chars().any(char::is_control) { return Err("Debug adapter is required".into()); }
+        if !matches!(self.request.as_str(), "launch" | "attach") { return Err("Invalid debug request".into()); }
+        if self.program.contains('\0') || self.mode.contains('\0') || self.args.iter().any(|a| a.contains('\0')) { return Err("NUL in debug parameters".into()); }
+        if self.options.keys().any(|k| k.trim().is_empty() || k.chars().any(char::is_control) || Self::reserved(k)) { return Err("Invalid or reserved adapter option".into()); }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub id: u64,
     pub label: String,
     pub category: String,
+    #[serde(default)]
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -52,7 +99,11 @@ pub struct Profile {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub reveal: Reveal,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub build: Option<BuildSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub debug: Option<DebugSpec>,
+    #[serde(default, skip_serializing_if = "is_separate")] pub chain: Chain,
 }
+pub fn is_separate(c: &Chain) -> bool { *c == Chain::Separate }
 
 impl Profile {
     pub fn blank() -> Self {
@@ -65,6 +116,7 @@ impl Profile {
             cwd: None,
             env: BTreeMap::new(),
             reveal: Reveal::default(),
+            build: None, debug: None, chain: Chain::Separate,
         }
     }
 
@@ -77,13 +129,20 @@ impl Profile {
         {
             return Err("Name must contain 1–80 printable characters".into());
         }
-        if self.category.trim().is_empty() || self.category.chars().count() > 40
+        if self.category.chars().count() > 40
             || self.category.chars().any(char::is_control)
         {
-            return Err("Category must contain 1–40 printable characters".into());
+            return Err("Category must contain at most 40 printable characters".into());
         }
-        if self.command.trim().is_empty() {
-            return Err("Executable is required".into());
+        if !self.can_run() && self.build.is_none() && self.debug.is_none() { return Err("Configure at least one of Run, Build or Debug".into()); }
+        if !self.can_run() && (!self.args.is_empty() || self.chain != Chain::Separate) { return Err("Run arguments or strategy without an executable".into()); }
+        if self.chain != Chain::Separate && self.build.is_none() { return Err("Build & Run requires a build command".into()); }
+        if let Some(b) = &self.build {
+            if b.command.trim().is_empty() || b.command.contains('\0') || b.args.iter().any(|a| a.contains('\0')) { return Err("Invalid build executable or arguments".into()); }
+        }
+        if let Some(d) = &self.debug {
+            d.validate()?;
+            if d.before_launch && (self.build.is_none() || d.request != "launch") { return Err("Before launch requires Build and a launch request".into()); }
         }
         if self.cwd.as_ref().is_some_and(|s| s.trim().is_empty()) {
             return Err("Working directory must be omitted or nonempty".into());
@@ -100,9 +159,45 @@ impl Profile {
         Ok(())
     }
 
+    pub fn can_run(&self) -> bool { !self.command.trim().is_empty() }
+
     pub fn terminal_label(&self) -> String {
         format!("[{}] {}", self.id, self.label)
     }
+}
+
+/// A pin is a local reference and an explicit launch action, never a copy of
+/// a profile or a command. An edited profile can disable its pinned action;
+/// keep the pin but refuse launch until the user changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PinAction { Run, Build, Debug }
+impl PinAction {
+    pub const ALL: [Self; 3] = [Self::Run, Self::Debug, Self::Build];
+    pub fn key(self) -> &'static str { match self { Self::Run=>"run",Self::Build=>"build",Self::Debug=>"debug" } }
+    pub fn label(self) -> &'static str { match self { Self::Run=>"Run",Self::Build=>"Build",Self::Debug=>"Debug" } }
+    pub fn icon(self) -> &'static str { match self { Self::Run=>"play_filled",Self::Build=>"tool_hammer",Self::Debug=>"debug" } }
+    pub fn parse(key: &str) -> Result<Self,String> { Self::ALL.into_iter().find(|a| a.key()==key).ok_or_else(|| "Unknown pin action".into()) }
+    pub fn available(self, p: &Profile) -> bool { match self { Self::Run=>p.can_run(),Self::Build=>p.build.is_some(),Self::Debug=>p.debug.is_some() } }
+}
+pub const PIN_ICONS: &[(&str, &str)] = &[
+    ("play_filled", "Run"), ("terminal", "Terminal"), ("bolt_filled", "Lightning"),
+    ("box", "Package"), ("archive", "Archive"), ("code", "Code"),
+    ("check", "Check"), ("list_todo", "Checklist"), ("debug", "Debug tool"),
+    ("folder", "Folder"), ("cloud_download", "Download"), ("arrow_up", "Up"),
+    ("settings", "Settings"), ("command", "Command"), ("clock", "Clock"),
+    ("tool_hammer", "Build"),
+];
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    pub profile_id: u64,
+    pub action: PinAction,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub icon: Option<String>,
+}
+impl Pin {
+    pub fn icon(&self) -> &str { self.icon.as_deref().unwrap_or_else(||self.action.icon()) }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,17 +207,19 @@ pub struct Store {
     pub next_id: u64,
     pub active: Option<u64>,
     pub profiles: Vec<Profile>,
+    pub pins: Vec<Pin>,
+    pub pin_labels: bool,
 }
 
 impl Default for Store {
     fn default() -> Self {
-        Self { schema: 1, next_id: 1, active: None, profiles: Vec::new() }
+        Self { schema: SCHEMA, next_id: 1, active: None, profiles: Vec::new(), pins: Vec::new(), pin_labels: true }
     }
 }
 
 impl Store {
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != 1 || self.next_id == 0 {
+        if self.schema != SCHEMA || self.next_id == 0 {
             return Err("Unsupported or invalid profile store".into());
         }
         if self.profiles.len() > MAX_PROFILES {
@@ -138,6 +235,34 @@ impl Store {
         if self.active.is_some_and(|id| !ids.contains(&id)) {
             return Err("Active profile no longer exists".into());
         }
+        let mut pinned = BTreeSet::new();
+        for pin in &self.pins {
+            if !ids.contains(&pin.profile_id) || !pinned.insert(pin.profile_id) { return Err("Invalid or duplicate pinned profile".into()); }
+            if pin.icon.as_ref().is_some_and(|icon| !PIN_ICONS.iter().any(|(key,_)|*key==icon.as_str())) { return Err("Unknown pin icon".into()); }
+        }
+        Ok(())
+    }
+
+    pub fn pin(&self, id: u64) -> Option<&Pin> { self.pins.iter().find(|p| p.profile_id == id) }
+    pub fn set_pin(&mut self, id: u64, action: PinAction) -> Result<(), String> {
+        if !action.available(self.get(id)?) { return Err("Action is unavailable for this profile".into()); }
+        if let Some(pin) = self.pins.iter_mut().find(|p| p.profile_id==id) { pin.action=action; }
+        else { self.pins.push(Pin{profile_id:id, action, icon:None}); }
+        Ok(())
+    }
+    pub fn set_pin_icon(&mut self, id: u64, icon: Option<String>) -> Result<(), String> {
+        if icon.as_ref().is_some_and(|icon| !PIN_ICONS.iter().any(|(key,_)|*key==icon.as_str())) { return Err("Unknown pin icon".into()); }
+        let pin=self.pins.iter_mut().find(|p|p.profile_id==id).ok_or("Profile is not pinned")?;
+        pin.icon=icon; Ok(())
+    }
+    pub fn unpin(&mut self, id: u64) -> Result<(), String> {
+        let index = self.pins.iter().position(|p|p.profile_id==id).ok_or("Profile is not pinned")?;
+        self.pins.remove(index); Ok(())
+    }
+    pub fn move_pin(&mut self, id: u64, up: bool) -> Result<(), String> {
+        let index = self.pins.iter().position(|p|p.profile_id==id).ok_or("Profile is not pinned")?;
+        let other = if up { index.checked_sub(1) } else { index.checked_add(1).filter(|i|*i<self.pins.len()) };
+        if let Some(other) = other { self.pins.swap(index,other); }
         Ok(())
     }
 
@@ -179,6 +304,7 @@ impl Store {
     pub fn remove(&mut self, id: u64) -> Result<(), String> {
         let index = self.profiles.iter().position(|p| p.id == id).ok_or("Profile no longer exists")?;
         self.profiles.remove(index);
+        self.pins.retain(|p|p.profile_id!=id);
         // Do not silently arm a different executable after deleting the active profile.
         if self.active == Some(id) {
             self.active = None;
@@ -208,6 +334,24 @@ mod tests {
         p
     }
 
+    #[test]
+    fn v1_store_has_pins_and_extended_profiles_without_version_changes() {
+        let mut s=Store::default();
+        let mut p=profile("App");
+        p.category.clear();
+        p.build=Some(BuildSpec{command:"build".into(),args:vec![]});
+        p.chain=Chain::Posix;
+        let id=s.save_profile(p,None).unwrap();
+        s.set_pin(id,PinAction::Build).unwrap();
+        let json=serde_json::to_string(&s).unwrap();
+        assert_eq!(s.schema,1);
+        assert_eq!(parse_store(&json).unwrap(),s);
+        assert!(parse_store(&json.replace("\"schema\":1","\"schema\":2")).is_err());
+        assert!(parse_store(r#"{"schema":1,"next_id":1,"active":null,"profiles":[]}"#).is_err());
+        let empty=serde_json::to_value(Store::default()).unwrap();
+        assert_eq!(empty["pins"],serde_json::json!([]));
+        assert_eq!(empty["pin_labels"],true);
+    }
     #[test]
     fn empty_by_default() {
         let s = Store::default();
@@ -250,6 +394,32 @@ mod tests {
         assert!(s.save_profile(Profile::blank(), None).is_err());
         assert!(s.remove(999).is_err());
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn pins_reference_live_profiles_and_preserve_order() {
+        let mut s=Store::default();
+        let a=s.save_profile(profile("A"),None).unwrap();
+        let b=s.save_profile(profile("B"),None).unwrap();
+        assert!(s.set_pin(a,PinAction::Debug).is_err());
+        s.set_pin(a,PinAction::Run).unwrap(); s.set_pin(b,PinAction::Run).unwrap();
+        s.set_pin(a,PinAction::Run).unwrap(); assert_eq!(s.pins.len(),2);
+        s.move_pin(b,true).unwrap(); assert_eq!(s.pins[0].profile_id,b);
+        let mut p=s.get(a).unwrap().clone(); p.label="Renamed".into(); p.command.clear(); p.build=Some(BuildSpec{command:"build".into(),args:vec![]});
+        s.save_profile(p,Some(a)).unwrap(); assert!(!s.pin(a).unwrap().action.available(s.get(a).unwrap()));
+        s.set_pin(a,PinAction::Build).unwrap(); s.pin_labels=true;
+        assert_eq!(s.pin(a).unwrap().icon(),"tool_hammer");
+        s.set_pin_icon(a,Some("code".into())).unwrap(); assert_eq!(s.pin(a).unwrap().icon(),"code");
+        assert!(s.set_pin_icon(a,Some("invalid-icon".into())).is_err());
+        assert_eq!(parse_store(&serde_json::to_string(&s).unwrap()).unwrap(),s);
+        s.remove(a).unwrap(); assert!(s.pin(a).is_none());
+        s.unpin(b).unwrap(); assert!(s.pins.is_empty()); assert!(s.get(b).is_ok());
+    }
+    #[test]
+    fn dangling_and_duplicate_pins_rejected() {
+        let mut s=Store::default(); let id=s.save_profile(profile("A"),None).unwrap();
+        s.set_pin(id,PinAction::Run).unwrap(); let pin=s.pins[0].clone(); s.pins.push(pin);
+        assert!(s.validate().is_err()); s.pins.pop(); s.pins[0].profile_id=999; assert!(s.validate().is_err());
     }
 
     #[test]
