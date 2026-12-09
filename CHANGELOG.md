@@ -2,6 +2,8 @@
 
 ## 0.6.0 — experimental, acceptance pending
 
+- Recover from stale aggregate panel lifecycle across projects: explicit Manage/Resume Toggle independent of LC, user choice for ambiguous external reveals, no reveal on in-panel export, propagated errors. No native bridge/grant changes.
+
 - Correct native icon names in Run Configurations and Sidebar after user reported invisible toolbar buttons; keep version 0.6.0 until release.
 
 - Run Configurations: native category tree and context menus, compact toolbar, dynamic Quick Pick, optional Build / Run / Debug, editable argv/env, confirmed save snapshot, Go preset, schema 1 compatibility and reviewed schema 2 exchange.

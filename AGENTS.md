@@ -44,3 +44,6 @@ Use the current requirements, status and acceptance sections, not historical pro
 
 ## Current UX refinement (after 0.6.0 icon fix)
 Follow current STATUS/SMOKE_TEST. User requested compact audited exchange, real text fields in both launchers, transient toasts, visible Add/Remove controls, recoverable Go template UI and explicit cleanup of generated debug definitions. Keep version 0.6.0 in experiment/host-bridge until accepted; no automatic deletion based on inferred debugger state. Sidebar ui:status and two fixed bridge grants added. Preserve storage and previously verified bridge behavior. Do not claim CI/runtime pass for this patch.
+
+## Aggregate LC correction (0.6.0)
+Never equate one Win32 HWND or global ViewShown/Hidden with current workspace panel visibility. Manage/Resume explicitly Toggle independent of stale LC; use honest labels. External reveal uses advisory Hidden/no pending or explicit user choice; no blind retry, no clearing drafts, no changes to native permissions. See current STATUS.

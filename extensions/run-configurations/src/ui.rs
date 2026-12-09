@@ -323,7 +323,7 @@ fn main_event(id:&str,event:&ViewEvent)->api::Result<()> {
     if let ViewEvent::MenuChosen(action)=event { let id=id.strip_prefix("select-").ok_or("Invalid menu target")?.parse().map_err(|_|"Invalid profile ID")?;return profile_action(&mut store,id,action); }
     if !matches!(event,ViewEvent::Clicked){return Ok(());}
     match id{
-        "add"=>begin_new()?,"pick"=>pick_profile()?,"export"=>begin_export()?,"open-last-export"=>open_last_export()?,
+        "add"=>begin_new()?,"pick"=>pick_profile()?,"export"=>prepare_export()?,"open-last-export"=>open_last_export()?,
         "refresh"=>{},
         _=>{let (kind,id)=id.rsplit_once('-').ok_or("Unknown action")?;let id=id.parse::<u64>().map_err(|_|"Invalid profile ID")?;let action=if let Some(a)=kind.strip_prefix("active-"){if store.active!=Some(id){return Err("Active configuration changed".into());}a}else{kind};profile_action(&mut store,id,action)?;},
     } Ok(())
@@ -339,10 +339,11 @@ pub fn import_file()->api::Result<()> {
     let buffer=api::active_buffer()?.ok_or("Open the exchange JSON in a text editor, then invoke Import from Active File")?;
     let entries=exchange::parse(&buffer.text)?;
     UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,true));});
-    crate::refresh()?;host::reveal_panel();Ok(())
+    crate::refresh()?;host::reveal_panel()
 }
 fn start_export(entries:Vec<exchange::Portable>)->api::Result<()> {if entries.is_empty(){return Err("Nothing to export".into());}UI.with(|u|{let mut u=u.borrow_mut();u.exchange=Some(Session::new(entries,false));});Ok(())}
-pub fn begin_export()->api::Result<()>{ensure_no_draft()?;let store=storage::load()?;start_export(store.profiles.iter().map(exchange::Portable::from).collect())?;crate::refresh()?;host::reveal_panel();Ok(())}
+fn prepare_export()->api::Result<()>{ensure_no_draft()?;let store=storage::load()?;start_export(store.profiles.iter().map(exchange::Portable::from).collect())}
+pub fn begin_export()->api::Result<()>{prepare_export()?;crate::refresh()?;host::reveal_panel()}
 fn exchange_event(id:&str,event:&ViewEvent)->api::Result<()> {
     let action=UI.with(|u|u.borrow_mut().exchange.as_mut().ok_or("No active exchange")?.event(id,event))?;
     match action{

@@ -1,4 +1,4 @@
-//! Optional client-local bridge. LC is global; native guard refuses ambiguous windows.
+//! Optional client-local bridge. Aggregate LC is diagnostic, not active-workspace visibility.
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
 use lathe_extension_api as api;
@@ -32,7 +32,7 @@ pub fn hidden() {
 pub fn report() -> api::Result<()> {
     let ack = ACK_MS.with(Cell::get).map(|ms| format!("{ms}ms")).unwrap_or_else(|| "n/a".into());
     let last = LAST.with(|s| s.borrow().clone());
-    api::show_notification(api::NotificationLevel::Info, &format!("Host bridge: {:?}; shown={}; hidden={}; pending={}; ViewShown ack={ack}\n{last}",
+    api::show_notification(api::NotificationLevel::Info, &format!("Host bridge: global LC={:?}; shown={}; hidden={}; pending={}; ViewShown ack={ack}\n{last}",
         STATE.with(Cell::get), SHOWN.with(Cell::get), HIDDEN.with(Cell::get), REQUESTED_AT.with(Cell::get).is_some()))
 }
 
@@ -74,21 +74,52 @@ fn execute(op: &str, notify: bool) -> api::Result<()> {
     if notify { let _ = api::show_notification(api::NotificationLevel::Info, &message); }
     Ok(())
 }
-fn show_panel() -> api::Result<()> {
-    match STATE.with(Cell::get) {
-        Visibility::Unknown => return Err("Panel visibility is unknown. Use the native Toggle Run Configurations once to initialize lifecycle state.".into()),
-        Visibility::Visible => return execute("guard", false),
-        Visibility::Hidden => {}
-    }
-    if REQUESTED_AT.with(Cell::get).is_some() { return Err("Previous toggle not acknowledged; use the native panel toggle manually.".into()); }
+// A user-selected Toggle is valid independently of aggregate LC and of a
+// missing acknowledgement. The native backend still guards the foreground
+// process and window. Never issue an automatic second chord.
+pub fn toggle_panel() -> api::Result<()> {
     ACK_MS.with(|s| s.set(None));
     REQUESTED_AT.with(|s| s.set(Some(Instant::now())));
-    // Never auto-retry a potentially submitted chord. A later manual LC resets it.
     execute("panel", false)
 }
-pub fn reveal_panel() {
-    if let Err(e) = show_panel() {
-        let _ = api::show_notification(api::NotificationLevel::Warning, &format!("Use Toggle Run Configurations (Ctrl+Alt+Shift+F9 if configured). {e}"));
+
+fn can_auto_reveal(state: Visibility, pending: bool) -> bool {
+    // Hidden means the host last reported zero attached surfaces. This is
+    // advisory (events may be delayed), never a proof of current visibility.
+    state == Visibility::Hidden && !pending
+}
+
+// Only call from explicit external commands/status picker, not from an
+// already-visible panel's own buttons. Do not silently skip a reveal when
+// some other workspace is holding an attached surface alive.
+pub fn reveal_panel() -> api::Result<()> {
+    if can_auto_reveal(STATE.with(Cell::get), REQUESTED_AT.with(Cell::get).is_some()) {
+        return toggle_panel();
+    }
+    let choices = [
+        api::PickItem { id: "keep".into(), label: "Continue in the visible panel".into(), detail: Some("Keep the current dock state; your changes are preserved".into()) },
+        api::PickItem { id: "toggle".into(), label: "Panel is hidden — open it".into(), detail: Some("Send the native Toggle once; use only if the panel is hidden".into()) },
+    ];
+    if api::quick_pick("Is Run Configurations visible in this project?", &choices)?.as_deref() == Some("toggle") {
+        toggle_panel()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    #[test]
+    fn global_visible_does_not_authorize_automatic_toggle() {
+        assert!(!can_auto_reveal(Visibility::Visible, false));
+        assert!(!can_auto_reveal(Visibility::Unknown, false));
+    }
+    #[test]
+    fn hidden_without_unacknowledged_request_can_reveal() {
+        assert!(can_auto_reveal(Visibility::Hidden, false));
+        for state in [Visibility::Unknown, Visibility::Visible, Visibility::Hidden] {
+            assert!(!can_auto_reveal(state, true));
+        }
     }
 }
 pub fn open_debug() -> api::Result<()> { execute("debug-picker", false) }

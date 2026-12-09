@@ -30,3 +30,6 @@ Palette commands include Run or Select Profile, Run/Build/Debug Active Profile, 
 Open `examples/go-multi-main` as project root. Choose New → Go application, main package `./cmd/A`, target Windows, output `./debug-a.exe`; Enter applies fields, Create profile generates Build/Run/Debug, then Review & Save. For B use `./cmd/B` and `./debug-b.exe`. Build first controls whether Run executes the gated build; Debug uses its independent Build before debugging checkbox. Native Delve selection is still manual. See `docs/SMOKE_TEST.md` for import fixture and failure checks.
 
 `Clean Generated Debug Scenarios` lists exact revision labels with matching content hashes and allows explicit one/all removal with backup. Stop debugging and close global debug.json first. Native history, probe fixtures, user/edited definitions and backups are not automatically deleted. Reinstall runner to add two exact grants.
+
+### Panel recovery across projects
+Manage configurations (toggle panel) and Resume (toggle panel) send the existing F9 chord once regardless of global lifecycle counters. Open if hidden, close if visible. External New/Edit/Import/Export may ask whether the panel is already visible; choose the appropriate action, or Esc to retain pending data. F9 and palette cancellation remain available. No keymap or grants change.

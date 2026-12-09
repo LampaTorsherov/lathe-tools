@@ -23,11 +23,13 @@ fn refresh_status()->api::Result<()> {
     match storage::load(){Ok(s)=>update_status(&s),Err(_)=>api::set_status_item(Some(&StatusItem{label:"Run: Storage error".into(),icon:Some("chevron_down".into()),tooltip:Some("Open Run Configurations to inspect the error".into()),tone:Tone::Error}))}
 }
 fn refresh()->api::Result<()> { let s=refresh_status();let v=ui::render();s.and(v) }
-fn show_panel()->api::Result<()> { let result=refresh();host::reveal_panel();result }
+fn show_panel()->api::Result<()> { refresh()?;host::reveal_panel() }
+// Explicit native Toggle is independent of the global LC, even during a draft.
+fn toggle_panel()->api::Result<()> { let update=refresh();host::toggle_panel().and(update) }
 fn pick_pending(pending:exchange_ui::Pending)->api::Result<()> {
-    let items=[PickItem{id:"resume".into(),label:format!("Resume {}",pending.label()),detail:Some("Open the pending operation".into())},PickItem{id:"cancel".into(),label:format!("Cancel pending {}",pending.label()),detail:Some("Discard unsaved changes".into())}];
+    let items=[PickItem{id:"resume".into(),label:format!("Resume {} (toggle panel)",pending.label()),detail:Some("Open if hidden, close if visible; draft preserved".into())},PickItem{id:"cancel".into(),label:format!("Cancel pending {}",pending.label()),detail:Some("Discard unsaved changes".into())}];
     match api::quick_pick("Pending operation",&items)?.as_deref(){
-        Some("resume")=>show_panel(),Some("cancel")=>{if ui::pending()!=Some(pending){return Err("Pending operation changed".into());}ui::cancel_pending()},_=>Ok(())
+        Some("resume")=>{if ui::pending()!=Some(pending){return Err("Pending operation changed".into());}toggle_panel()},Some("cancel")=>{if ui::pending()!=Some(pending){return Err("Pending operation changed".into());}ui::cancel_pending()},_=>Ok(())
     }
 }
 fn pick_profile()->api::Result<()> {
@@ -40,13 +42,13 @@ fn pick_profile()->api::Result<()> {
     }
     items.extend(snapshot.profiles.iter().map(|p|PickItem{id:format!("select-{}",p.id),label:if p.category.is_empty(){p.label.clone()}else{format!("[{}] {}",p.category,p.label)},detail:Some(format!("{}{}",if p.debug.is_some(){"Debug"}else if p.can_run(){"Run"}else{"Build"},if snapshot.active==Some(p.id){" · Active"}else{""}))}));
     if snapshot.profiles.len()<profiles::MAX_PROFILES{items.push(PickItem{id:"new".into(),label:"New configuration".into(),detail:None});}
-    items.push(PickItem{id:"manage".into(),label:"Manage configurations".into(),detail:None});
+    items.push(PickItem{id:"manage".into(),label:"Manage configurations (toggle panel)".into(),detail:Some("Open if hidden; close if already visible".into())});
     if let Some(choice)=api::quick_pick("Run Configurations",&items)?{
         ui::ensure_no_draft()?;let mut store=storage::load()?;
         match choice.as_str(){
             "run"|"build"|"debug"=>{let p=snapshot.active().ok_or("No active configuration")?;if store.active()!=Some(p){return Err("Active configuration changed; open picker again".into());}match choice.as_str(){"run"=>execution::run(p)?,"build"=>execution::build(p)?,_=>{execution::debug(p)?;ui::render()?;}}},
             "new"=>{ui::begin_new()?;if ui::pending().is_some(){show_panel()?;}},
-            "manage"=>show_panel()?,
+            "manage"=>toggle_panel()?,
             _=>{let id=choice.strip_prefix("select-").ok_or("Unknown picker action")?.parse().map_err(|_|"Invalid configuration ID")?;if store.get(id)?!=snapshot.get(id)?{return Err("Configuration changed; reopen picker".into());}store.select(id)?;storage::save(&store)?;refresh()?;}
         }
     }Ok(())
@@ -63,7 +65,7 @@ impl zed::Extension for Runner {
         for (id,title,handler) in [
             ("pick-profile","Run or Select Profile",pick_profile as fn()->api::Result<()>),
             ("run-active","Run Active Profile",run_active),("build-active","Build Active Profile",build_active),("debug-active","Debug Active Profile",debug_active),
-            ("edit-active","Edit Active Profile",edit_active),("new-profile","New Configuration",new_profile),("manage","Manage Configurations",show_panel),
+            ("edit-active","Edit Active Profile",edit_active),("new-profile","New Configuration",new_profile),("manage","Manage Configurations (Toggle Panel)",toggle_panel),
             ("import-file","Import from Active File",ui::import_file),("export","Export Profiles",ui::begin_export),("refresh","Refresh",refresh),
             ("cancel-pending","Cancel Pending Operation",ui::cancel_pending),("open-last-export","Open Last Export (Local Window)",ui::open_last_export),
             ("cleanup-debug","Clean Generated Debug Scenarios",host::cleanup_debug),

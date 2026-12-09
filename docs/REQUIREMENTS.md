@@ -30,3 +30,6 @@ Run/Debug P0: same unified language-neutral optional Build/Run/Debug profile, Cu
 
 ### 0.6.0 UX acceptance refinement
 Compact single-row reviewed exchange, explicit labeled argument count controls, normal native Sidebar form instead of prompt-per-field, transient status/errors via notifications, recoverable panel-based Go template creation with clear Build first semantics. User requests cleanup of generated global debug entries; explicit reviewed request only until debugger lifecycle API exists, preserve user definitions, backup and fail closed. No auto-run, no implicit project writes, no unsafe picker automation. Other 0.6.0 scope unchanged.
+
+### Panel recovery correction
+Native Toggle must remain usable from the status picker even when aggregate LC is stale. Manage and Resume are explicit Toggle actions, not guaranteed idempotent Show. For external reveal with uncertain visibility ask the user; preserve drafts and native fallback. No automatic repeat input. Do not claim per-workspace visibility from one OS window.
